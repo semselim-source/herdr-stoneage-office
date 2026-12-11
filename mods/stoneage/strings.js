@@ -17,6 +17,7 @@ const TABLE = {
     nobodyIn: "Henüz kimse yok. Bir ajan başlat, gelsin.",
     exit: "ÇIKIŞ",
     motionOff: "hareket azaltıldı",
+    time: { auto: "saat", day: "gündüz", night: "gece" },
   },
   en: {
     unknown: "unknown",
@@ -32,6 +33,7 @@ const TABLE = {
     nobodyIn: "Nobody's in yet. Start an agent and they'll show up.",
     exit: "EXIT",
     motionOff: "reduced motion",
+    time: { auto: "clock", day: "day", night: "night" },
   },
 };
 

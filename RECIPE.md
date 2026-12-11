@@ -48,7 +48,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 - a slate whiteboard counting ÇALIŞAN / BİTEN / BEKLEYEN / MOLADA / UYUYAN (working / done / blocked / idle / napping);
 - a tally stone, a "days without an accident" board and cave paintings.
 
-**Top left:** two leather buttons, `💬 #ofis` and `🐢`.
+**Top left:** three leather buttons, `💬 #ofis`, `🐢` and `🕐 saat` (day/night).
 
 All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall).
 
@@ -82,6 +82,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - The courier boy drags a fresh leg in through the door and takes the burnt one away.
 - **Bird:** the pterodactyl sits in its cage-nest beside the portrait and flies a lap of the room now and then (and when clicked). If the mammoth sprays it, it flees through a window and stays away until the next day.
 - **Baby dino:** naps on empty desks (hopping along the desk tops) or curled up in its own nest beside the stone tower. If it licks the sitting toddler, she cries and Çakıl carries her out.
+- **Double-click the dino:** if it is asleep, it wakes up. If the toddler is about, it runs to her and the licking scene follows by itself. If she isn't, it goes from wherever it is (a desk, the floor) to its nest and sleeps there for 3 min.
 - **Tortoise:** sweeps the floor along the baseboard and rests in front of its hut.
 
 **Clicks and hovers:**
@@ -91,10 +92,12 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Click any living thing: it plays one of five little scenes at random, never the same twice in a row (`pokes.js`): a line in `#ofis`, a bubble, a body move and an effect.
 - `💬 #ofis` opens the read-only chat window (mod `stoneage-irc`, 560×300, mIRC look, nick list `@%+` first). A red dot marks unseen lines.
 - `🐢` switches reduced motion on or off. While it is on, every decorative loop stops (flicker, smoke, code bars, pulsing bubbles); walking continues. The setting is kept in shared state.
+- `🕐 saat` → `☀️ gündüz` → `🌙 gece`: light by the clock, always day (12:00), or always night (22:00). The setting is kept in shared state `stoneage.timeMode`.
 
 **Time of day:**
 - Light is interpolated minute by minute: night → dawn (06:30) → day (08:00–16:30) → golden hour (18:00) → dusk (19:30) → night (21:00).
-- Torches throw flickering warm pools on the wall and floor. The grill and the kiln mouth glow; the kiln glows brighter under load. By day, the windows cast slanted shafts and floor patches.
+- Torches burn only while the room is dark enough (by the clock, roughly before 07:20 and after 17:40). Lit, they throw flickering warm pools on the wall and floor. By day they hang unlit with charred tips, and so does the torch beside the door.
+- The grill and the kiln mouth glow; the kiln glows brighter under load. By day, the windows cast slanted shafts and floor patches.
 - At night, busy screens glow.
 - Labels and plates are drawn above the light layer, so they stay readable at night.
 
@@ -133,13 +136,14 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Herdr functions:**
   - data: `agents`, `terminals` (sub-agent parents), `spaces`, `panes`;
   - actions: `setAgentOrder`, `run("pane.focus" | "terminal.peek")`, `openOverlay`;
-  - state and timing: `shared` / `setShared` (`stoneage.irc`, `stoneage.birdGone`, `stoneage.babyGone`, `stoneage.reducedMotion`, `space.icons`, `space.colors`), `checking()` (no timers or probes under `herdr-app check`);
+  - state and timing: `shared` / `setShared` (`stoneage.irc`, `stoneage.birdGone`, `stoneage.babyGone`, `stoneage.reducedMotion`, `stoneage.timeMode`, `space.icons`, `space.colors`), `checking()` (no timers or probes under `herdr-app check`);
   - external: `exec`, `home`.
 - **Views:** `View`, `div`, `image`, `PathBuilder`, `Background` (for linear-gradient light) from `gpui-kit`.
 - **Art:** all original, generated for this office.
   - The pipeline is in `mods/stoneage/art-src/`: `build.py` for characters, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
   - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha.
   - `dehalo.sh` removes leftover background around generated frames.
+  - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
 
@@ -156,6 +160,9 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.
   - gpui `loop` is a round trip with a period of at least 100 ms, so it can't move things one way. One-way travel (bird laps, runners) is a new element per pass with a linear `transition`.
   - Keep render fast; it measured 2.7 ms on average here. A* search has a frame budget.
+  - Lay out nothing until `on_size_change` has reported the strip's real size. Laying out for a default size first puts people on the wall for a frame.
+  - The bird's nest is placed from the portrait's wall slot, which is only known after the wall is drawn. When that slot moves, redraw once.
+  - A double-click arrives as `on_click` with `click_count` 2, after a first `click_count` 1 click.
 - **Pixels:** keep the sprite scale whole (S = 1 or 2). Fractional scales resample the 4× files into soft or uneven pixels, and gpui `image()` has no nearest-neighbour switch.
 - **Light:** sprites can't be relit. Light is translucent shapes and gradients laid over the scene, so keep it subtle.
 - **Hard rule:** nobody overlaps. Use goal deconfliction, wait-and-retry, and animals moving out of a doorway after two waits. There is no straight-line fallback through people.
@@ -170,6 +177,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Nobody walks through furniture or another person. Closing an agent sends them out with a box.
 - The grill goes raw → cooked → eaten to bones, or charred → fire → mammoth sprays it out → courier swaps the meat.
 - Clicking a living thing plays one of its five scenes. `💬 #ofis` opens the chat window; `🐢` stops the decorative loops.
+- Double-clicking the dino sends it to the toddler (lick → cry → her mother carries her out) or, without her, to its nest.
+- `☀️ gündüz` shows unlit torches and no torch light; `🌙 gece` lights them, with pools on the wall.
 - The light changes with the hour (try 07:00, 12:00, 18:00, 22:00). The windows show one continuous landscape, and labels stay readable at night.
 - Without a probe script there is no machine corner, and no errors appear in `herdr-app status`.
 - Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.

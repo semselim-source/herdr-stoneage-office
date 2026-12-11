@@ -232,7 +232,9 @@ export function videoWall(x, y, h, remotes) {
 }
 
 // The way in and out, on the back wall. Open while someone passes through.
-export function door(x, base, open) {
+// `lit`: the torch beside the door burns (dusk, night, dawn); by day the "-day" sprites show it unlit.
+export function door(x, base, open, lit = true) {
+  const day = !lit && A.SIZE["door-day"] ? "-day" : "";
   const S = A.S;
   const w = A.w("door"), h = A.h("door");
   // the sign never rises into the buttons at the top-left corner (short strips): it slides down over the lintel
@@ -249,8 +251,8 @@ export function door(x, base, open) {
     // Closed: the hide curtain hangs down. Open (someone walking in or out): the curtain is pulled aside and tied
     // back, showing the dark passage; it gives a little sway while it is open.
     .child(open && A.SIZE["door-open"]
-      ? A.still("door-open", 0, h).loop("left", { from: -0.6, to: 0.6, period: 420 })
-      : A.still("door", 0, h));
+      ? A.still(`door-open${day}`, 0, h).loop("left", { from: -0.6, to: 0.6, period: 420 })
+      : A.still(`door${day}`, 0, h));
 }
 
 // Season garland along the top: shells, bones, beads and leaves on a fibre rope (tile "w-garland").

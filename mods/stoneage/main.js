@@ -543,6 +543,28 @@ export default class Office extends View {
   }
 
 
+  // Double-click on the dino: if it sleeps it wakes up. With the toddler about it runs to her (and the licking
+  // scene follows by itself when it gets there: she cries, her mother comes and carries her out); without her it
+  // goes to its own nest beside the stone tower and sleeps there, from a desk or wherever it is.
+  dinoCommand(cx) {
+    const g = this.g;
+    if (!g) return;
+    const c = this.cat, now = Date.now();
+    const asleep = (c.goal === "sleep" || c.goal === "nest") && !(now < (this.at.cat?.until ?? 0));
+    const lines = asleep ? [{ who: "cat", text: "/me gözlerini ovuşturup uyanıyor 🥱", delay: 0 }] : [];
+    const b = this.critters.baby;
+    if (this.babyHere() && !this.babyScene && b?.x != null) {
+      const cp = this.at.cat ? this.posOf(this.at.cat, now) : { x: b.x };
+      this.cat = { goal: "baby", desk: null, since: now, side: cp.x <= b.x ? -1 : 1 };
+      lines.push({ who: "cat", text: "/me bebeği görüp kuyruğunu sallayarak koşuyor 🦖💨", delay: asleep ? 1200 : 0 });
+    } else if (g.at.dinonest != null) {
+      this.cat = { goal: "nest", desk: null, since: now };
+      lines.push({ who: "cat", text: "/me esneyip yuvasına doğru yürüyor 💤", delay: asleep ? 1200 : 0 });
+    }
+    if (lines.length) this.say(lines, cx);
+    cx.notify();
+  }
+
   // Picks the cat's next stop: a nap on an empty desk, or a sit somewhere on the floor.
   wanderCat(force = false) {
     const g = this.g;
@@ -551,6 +573,7 @@ export default class Office extends View {
     if (force) { const sp = this.safeSpot(g); if (sp) { this.cat = { goal: "sit", desk: null, x: sp.x, since: Date.now() }; return true; } }
     if (c.goal === "sleep" && this.away.includes(c.desk) && Date.now() - c.since < 60000) return false;
     if (c.goal === "nest" && Date.now() - c.since < 180000) return false; // a proper nap in its own nest
+    if (c.goal === "baby" && Date.now() - c.since < 30000 && !this.babyScene) return false; // on its way to the toddler
     const r = Math.random();
     // its own nest beside the stone tower: its favourite place to sleep
     if (g.at.dinonest != null && r < 0.4) {
@@ -792,6 +815,15 @@ export default class Office extends View {
     return out;
   }
 
+  // 🕐 → ☀️ → 🌙: light by the clock, always day, always night (kept in shared state).
+  timeButton() {
+    const mode = this.timeMode ?? "auto";
+    const next = { auto: "day", day: "night", night: "auto" }[mode];
+    return U.leatherButton().id("time-btn").when(mode !== "auto", (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => { setShared("stoneage.timeMode", next); cx.notify(); })
+      .child(`${{ auto: "🕐", day: "☀️", night: "🌙" }[mode]} ${TX.time[mode]}`);
+  }
+
   // 🐢: the office's own "reduce motion" switch (kept in shared state, so it survives reloads and windows).
   motionButton() {
     const on = this.reducedMotion;
@@ -829,7 +861,9 @@ export default class Office extends View {
     if (!g) return;
     const S = g.S, near = (k) => { const a = this.at[k]; if (!a) return false; const p = this.posOf(a, Date.now()); return Math.abs(p.x - goal.x) < 45 * S && Math.abs(p.y - goal.y) < 22 * S; };
     let moved = false;
-    if (near("cat") && this.cat.goal !== "sleep") { this.wanderCat(true); moved = true; }
+    // (not while it runs to the toddler on a double-click: that errand ends by itself within 30 s)
+    const errand = this.cat.goal === "baby" && Date.now() - this.cat.since < 30000;
+    if (near("cat") && this.cat.goal !== "sleep" && !errand) { this.wanderCat(true); moved = true; }
     for (const k of ["mammoth", "baby"]) if (near(k) && !(k === "mammoth" && this.mTask)) {
       const sp = this.safeSpot(g);
       if (sp) { this.critters[k] = { ...sp, since: Date.now() }; moved = true; }
@@ -1213,6 +1247,12 @@ export default class Office extends View {
 
   renderOffice(cx) {
     this.cxNow = cx;
+    // Until the strip's real size is known, draw only the empty room colour: laying the scene out for the default
+    // size first put people on the wall for a frame after a reload. (A fallback timer covers a missing callback.)
+    if (!this.sized) {
+      if (!this.sizeWait) { this.sizeWait = true; cx.timer.after(400, (cx) => { this.sized = true; cx.notify(); }); }
+      return div().id("office").size_full().bg("#6e5a4a").on_size_change((size, cx) => { this.size = size; this.sized = true; cx.notify(); });
+    }
     const { width: W, height: H } = this.size;
     const list = agents();
     // Agents on other machines are working from home: they're on the video call, not in a chair.
@@ -1373,8 +1413,13 @@ export default class Office extends View {
     });
     U.MOTION.reduced = this.reducedMotion = shared("stoneage.reducedMotion") === true;
     const hour = this.now.getHours();
-    // Light follows the clock minute by minute (dawn, day, golden hour, dusk, night): see light.js.
-    const L = dayLight(new Date(2000, 0, 1, hour, this.now.getMinutes()));
+    // Light follows the clock minute by minute (dawn, day, golden hour, dusk, night): see light.js. The 🕐/☀️/🌙
+    // button can pin it to day (12:00) or night (22:00) instead (shared "stoneage.timeMode": auto | day | night).
+    const timeMode = this.timeMode = ["day", "night"].includes(shared("stoneage.timeMode")) ? shared("stoneage.timeMode") : "auto";
+    const lightHour = timeMode === "day" ? 12 : timeMode === "night" ? 22 : hour;
+    const L = dayLight(new Date(2000, 0, 1, lightHour, timeMode === "auto" ? this.now.getMinutes() : 0));
+    // wall torches burn only when the room is dark enough (dusk, night, dawn); by day they stand unlit
+    this.torchLit = L.torch >= 0.5;
     const dark = L.dark;
     const when = season(this.now);
     // Depth: everything standing on the floor is drawn back to front by where its feet are, so whoever walks
@@ -1399,13 +1444,13 @@ export default class Office extends View {
     this.started = true;
 
     return div().id("office").size_full().relative().overflow_hidden().bg("#6e5a4a")
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .on_size_change((size, cx) => { this.size = size; this.sized = true; cx.notify(); })
       .children([
         ...this.room(W, H, g, L.sky, list, all, now, when),
         ...this.groundShadows(g),
         ...floor.filter((o) => !o.ui).map((o) => o.el),
         ...this.waterJet(),
-        ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchPts ?? [],
+        ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchLit ? this.torchPts ?? [] : [],
           windows: this.windowRects ?? [], fires: this.fireLights(g) }),
         ...(dark ? this.night(W, H, g, byDesk, deskCount, when) : []),
         ...floor.filter((o) => o.ui).map((o) => o.el),
@@ -1413,7 +1458,7 @@ export default class Office extends View {
         ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
         ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
         ...(list.length ? [] : [this.sign(W, g)]),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton()]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton()]),
       ]);
   }
 
@@ -1464,7 +1509,9 @@ export default class Office extends View {
     const blockedNow = list.some((a) => a.status === "blocked");
     const specials = [
       (x) => D.incidentSign(x + 12, 4, winH, Math.floor((now - this.incident) / DAY), blockedNow),
-      (x) => { this.portraitAt = x; return D.portrait(x + 18, 10, winH + 6, star && (turns.get(star.address) ?? 0) > 0
+      // the bird's nest is placed from the portrait's spot (in geometry, before this runs): when the spot moves,
+      // draw once more right away so the nest follows (else it waits for the next unrelated redraw)
+      (x) => { if (this.portraitAt !== x) { this.portraitAt = x; this.wakeAt("portrait", Date.now() + 40, this.cxNow); } return D.portrait(x + 18, 10, winH + 6, star && (turns.get(star.address) ?? 0) > 0
         ? { who: this.who[star.address], name: star.space_name } : null); },
       ...(remotes.length ? [(x) => D.videoWall(x + 4, 12, winH + 4, remotes)] : []),
     ];
@@ -1507,7 +1554,7 @@ export default class Office extends View {
       x = x + 220 > g.end - 60 ? Math.max(x + 136, g.end + 12) : x + 220;
     }
     els.push(...this.windowLight(g, H, s));
-    els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0)));
+    els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0), this.torchLit));
     if (g.at.umbrellas != null) els.push(D.against("umbrellas", g.at.umbrellas, base));
     els.push(D.clock(clockX, 6, this.now));
     const count = (st) => list.filter((a) => a.status === st).length;
@@ -1631,7 +1678,8 @@ export default class Office extends View {
     for (let i = 0; i <= n; i += 2) xs.push(g.zones.xA + i * g.slot);
     // (their light, and its flicker, is drawn by light.js over the room, from these flame points)
     this.torchPts = xs.map((cx) => ({ x: cx, y: base - th * 0.85 }));
-    return xs.map((cx) => A.still("w-torch", cx - tw / 2, base));
+    const name = this.torchLit || !A.SIZE["w-torch-off"] ? "w-torch" : "w-torch-off";
+    return xs.map((cx) => A.still(name, cx - A.w(name) / 2, base));
   }
 
 
@@ -2203,9 +2251,13 @@ export default class Office extends View {
     const onDesk = c.goal === "sleep";
     const pos = onDesk ? g.deskPos(c.desk) : null;
     const inNest = c.goal === "nest" && g.at.dinonest != null;
-    const x = onDesk ? g.deskRect(c.desk).left + 12 * S : inNest ? g.at.dinonest + A.w("t-dinonest") / 2 : (c.x ?? g.couchX - 20 * S);
-    // in front of the desk / curled up in its nest beside the stone tower / out on the open floor
-    const floorY = onDesk ? pos.y + 7 * S : inNest ? g.base.dinonest - 3 * S : g.floorY + 6 * S;
+    // sent to the toddler (double-click): right beside where she sits, on her side facing her
+    const bg = c.goal === "baby" ? this.critters.baby : null;
+    const toBaby = Boolean(bg && bg.x != null && this.babyHere());
+    const x = onDesk ? g.deskRect(c.desk).left + 12 * S : inNest ? g.at.dinonest + A.w("t-dinonest") / 2
+      : toBaby ? bg.x + (c.side ?? 1) * 14 * S : (c.x ?? g.couchX - 20 * S);
+    // in front of the desk / curled up in its nest beside the stone tower / by the toddler / out on the open floor
+    const floorY = onDesk ? pos.y + 7 * S : inNest ? g.base.dinonest - 3 * S : toBaby ? bg.y : g.floorY + 6 * S;
     const hop = onDesk ? { x, y: g.deskRect(c.desk).top + 3 * S } : undefined;
     const spot = `${c.goal}-${c.desk}-${c.since}`;
     const prev = this.at.cat;
@@ -2234,7 +2286,7 @@ export default class Office extends View {
       .child(this.moveWrap(A.kitty(walking ? (["walkup", "walkdown"].includes(this.walkAnim("cat-", at, side)) ? this.walkAnim("cat-", at, side) : "walk" + side)
         : (licking && A.ANIM["cat-lick"] ? "lick" : onDesk || inNest ? "sleep" : "sit") + side), this.fxFor("cat"), S))
       .children(this.fxEls(this.fxFor("cat"), A.CAT_W * S, A.CAT_H * S, S))
-      .cursor_pointer().on_click((_e, cx) => this.poke("cat", "cat", cx))
+      .cursor_pointer().on_click((e, cx) => (e?.click_count >= 2 ? this.dinoCommand(cx) : this.poke("cat", "cat", cx)))
       .when((onDesk || inNest) && !walking, (el) => el.child(div().absolute().left((A.CAT_W / 2 + 12) * S).top(0).text_size(9).font_bold()
         .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 800)))
       .children([this.talkBubble("cat", -18, A.CAT_W)].filter(Boolean));

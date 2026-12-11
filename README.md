@@ -21,6 +21,8 @@ Every agent you start walks in through the cave door and sits down at a stone de
 - **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Torches flicker on the walls, the grill glows, and sunlight slants in through the windows.
 - **One world outside:** every window looks out on the same prehistoric landscape: cliffs with caves, mammoths, a lake (keep an eye on it), a smoking volcano with pterosaurs circling, a fern forest. Two tiny runners chase each other from window to window.
 - **An optional machine corner:** my own GPU servers stand in the corner as a raptor on a treadmill wheel, a kiln and a tablet archive, and act out their real load. On your machine the corner stays hidden until you point it at your own probe script (see [RECIPE.md](RECIPE.md)).
+- **Day or night, your call:** the 🕐 button follows your clock, or pins the office to ☀️ day or 🌙 night. By day the torches hang unlit; at dusk they flare up.
+- **Double-click the baby dino:** it wakes up and goes looking for the toddler (you know what happens next), or, if she has gone home, it trots off to its nest for a nap.
 - **Kind to your eyes and CPU:** a 🐢 button turns off the decorative motion. Rendering takes about 3 ms, and the scene keeps working from 170 to 520 px tall.
 
 | Golden hour | Night |

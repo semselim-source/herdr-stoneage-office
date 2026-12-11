@@ -74,6 +74,7 @@ PROPS = {
     "t-bonetoy": ("bonetoy.png", "w", 13),
     "t-bell": ("conch.png", "w", 12),
     "w-torch": ("walltorch.gif", "h", 24),
+    "w-torch-off": ("walltorch-off.png", "w", 8),  # unlit by day: same width as the lit torch, so the same scale
     "m-tulpar-busy": ("m-tulpar-busy.gif", "h", 60),
     "m-tulpar-idle": ("m-tulpar-idle.gif", "h", 60),
     "m-tulpar-max": ("m-tulpar-max.gif", "h", 60),
