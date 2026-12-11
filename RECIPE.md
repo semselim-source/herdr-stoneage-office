@@ -1,0 +1,175 @@
+# Taş Devri Ofisi
+
+A stone-age office in pixel art runs across the top of the Herdr window, above the real terminals. Every coding agent is a cave-dweller coworker at a stone desk. Their real status drives what they do: they type, stand with a hand up, cheer, or wander off to chat by the water jar and nap on the fur couch. Around them a grill cooks and burns, a mammoth calf puts out fires, a pterodactyl lives in a cage-nest, a baby dino naps in its nest, a tortoise sweeps, a toddler crawls, and a courier boy brings meat. Light follows the clock, and one continuous prehistoric landscape shows through every window. The lines in the `#ofis` chat are pre-written Turkish banter: no model writes them and nothing in the office touches a terminal.
+
+![Taş Devri Ofisi](preview.png)
+
+## What you see
+
+The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/stoneage.png`) is a row on `canvas` with no titlebar, traffic lights at `[12, 16]`, terminal padding `[14, 12]` and 1 px `border` dividers.
+
+- **Sidebar**: a column 268 px wide (44–480, not resizable) on `chrome`. From top to bottom:
+  - a brand bar (`workspace-chrome`, 46 px, drags the window);
+  - the spaces list (`spaces`, flexible, min 90);
+  - a footer (`workspace-chrome` with `props.footer: true`, 69 px).
+- **Work column**, from top to bottom:
+  - tabs (`tabs`, 42 px, drags the window);
+  - **the office strip** (mod `stoneage`, 320 px, resizable 170–520);
+  - a row (padding 8, gap 8) with the active tab's panes and a hidden 368 px panel (280–900). Panes have the `pane` header (always shown, 30 px, top), a 1 px border and a focus ring. The panel stacks `files` over `changes`;
+  - the status bar (`workspace-status`, 28 px).
+
+**Inside the strip.** A sandstone cave wall sits over a packed-earth floor. Where they meet there is a lit rock ledge with a soft shadow. The floor is split left to right into four zones:
+
+- **Entrance (10 %):**
+  - the door in the wall, with a carved stone "ÇIKIŞ" sign;
+  - an umbrella stand of spears;
+  - a tall slender tree fern in a clay pot;
+  - the tortoise's moss hut.
+- **Agents (45 %):**
+  - at least 6 angled stone desks in two staggered rows (back and front);
+  - each desk has a stone monitor and keyboard, a fur stool, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`.
+- **Social (27 %; it runs to the right wall when there is no machine corner):**
+  - a log couch with fur cushions against the back wall;
+  - the stone cat tower with an egg in its nest, and the baby dino's nest on the floor beside it;
+  - a painted water jar on a tiger rug in the middle;
+  - the grill on wheels at the front.
+- **Machines (18 %, optional, see Watch out):**
+  - TULPAR, a raptor in a treadmill wheel;
+  - TENGRI, a domed kiln with a face;
+  - TAMGA, a tablet archive with an owl-like keeper.
+
+  The three stand side by side on one baseline, each with a stone tablet caption above it. A tall palm in a stone pot stands in the corner behind them.
+
+**On the wall:**
+- eight rock windows;
+- torches between the desks;
+- an "AYIN ELEMANI" (employee of the month) portrait of the agent with the most turns, with the pterodactyl's bone cage-nest beside it;
+- a clock;
+- a slate whiteboard counting ÇALIŞAN / BİTEN / BEKLEYEN / MOLADA / UYUYAN (working / done / blocked / idle / napping);
+- a tally stone, a "days without an accident" board and cave paintings.
+
+**Top left:** two leather buttons, `💬 #ofis` and `🐢`.
+
+All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall).
+
+With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gelsin." ("Nobody here yet. Start an agent and they'll come in.").
+
+## How it behaves
+
+**Agents** (from `agents()`, every render):
+
+| Status | At the desk |
+|---|---|
+| working | Seated in side view on the stool, typing. The monitor shows moving code bars; nameplate dot `#3d8be0`. After 30 min of continuous work, sweat drops appear. |
+| blocked | Stands with a hand up; red `!` on the monitor and a pulsing red `!` bubble; dot `#e05252`. Smoke signals rise from the grill in puffs of three, faster with three or more waiting. After 5 min: a fire alarm, "HELP!!", bouncing. |
+| done | Stands cheering in falling confetti, a green `✓`; dot `#58c26b`. Three finishes within 5 min start an 8-min feast: everyone gathers round the grill and eats. |
+| idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. |
+
+- **Characters:** an agent's program picks its character when that one is free (`claude`→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
+- **Arriving and leaving:** new agents walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
+- **Sub-agents** sit as small interns in front of their parent's desk (up to 3 shown, then `+N`). When they finish they bow in a graduation cap and hop out.
+
+**Walking:**
+- Everyone walks on an A* grid around furniture and around each other; nobody walks through anybody. Walks use four directions (side, away from you, towards you), and draw order follows the feet.
+- When the strip is resized, everyone reappears at their place in the new room.
+
+**The cast and the scenes:**
+- **Grill:**
+  - Raw meat cooks in 4 min.
+  - Eaten during a feast or as an idle snack, it goes full → half → a little → bones.
+  - Left uneaten for 25 min, it chars, then catches fire.
+  - The mammoth calf fills its trunk at the jar (60 of the fire's 100 HP per trip) and sprays the fire out.
+  - The courier boy drags a fresh leg in through the door and takes the burnt one away.
+- **Bird:** the pterodactyl sits in its cage-nest beside the portrait and flies a lap of the room now and then (and when clicked). If the mammoth sprays it, it flees through a window and stays away until the next day.
+- **Baby dino:** naps on empty desks (hopping along the desk tops) or curled up in its own nest beside the stone tower. If it licks the sitting toddler, she cries and Çakıl carries her out.
+- **Tortoise:** sweeps the floor along the baseboard and rests in front of its hut.
+
+**Clicks and hovers:**
+- Click a person or their desk: focus their pane (`pane.focus`).
+- Click an intern: peek at its terminal (`terminal.peek`).
+- Hover a person: a thought cloud shows what they are working on (tab title, else tab name, else program).
+- Click any living thing: it plays one of five little scenes at random, never the same twice in a row (`pokes.js`): a line in `#ofis`, a bubble, a body move and an effect.
+- `💬 #ofis` opens the read-only chat window (mod `stoneage-irc`, 560×300, mIRC look, nick list `@%+` first). A red dot marks unseen lines.
+- `🐢` switches reduced motion on or off. While it is on, every decorative loop stops (flicker, smoke, code bars, pulsing bubbles); walking continues. The setting is kept in shared state.
+
+**Time of day:**
+- Light is interpolated minute by minute: night → dawn (06:30) → day (08:00–16:30) → golden hour (18:00) → dusk (19:30) → night (21:00).
+- Torches throw flickering warm pools on the wall and floor. The grill and the kiln mouth glow; the kiln glows brighter under load. By day, the windows cast slanted shafts and floor patches.
+- At night, busy screens glow.
+- Labels and plates are drawn above the light layer, so they stay readable at night.
+
+**Windows:**
+- Every window shows the part of one continuous landscape (`art-src/world.png` → `w-window-<k>.png`) that lies behind its place on the wall: cliffs with caves and standing stones, mammoths, a lake, a smoking volcano, a fern forest, snowy peaks.
+- Two small runners chase each other across all the windows on one ground line.
+- The lake creature lifts its head for ~4 s every 150 s. By day, a pterosaur flock glides near the volcano. Both are shown only in the one window nearest to them.
+- At night the windows show darkened versions of the views.
+
+**Machine corner** (optional, see Watch out): each machine acts out its real state, read every 30 s.
+- GPU machines: idle / active / high load (GPU ≥ 80 % or VRAM ≥ 90 %) / warning (VRAM ≥ 97 %) / offline (greyed) / unknown (half-faded, "bilinmiyor").
+- TAMGA: backup running / OK / failed / unknown.
+- The caption tablet shows the reading in the state colour, with one pip per loaded model.
+- Unknown values are never shown as 0.
+
+**Seasons:** decorations for New Year, Halloween and Valentine's.
+
+## Built from
+
+- **Layout** `layouts/stoneage.json`: the node tree above. It uses the shipped mods `workspace-chrome`, `spaces`, `tabs`, `pane`, `files`, `changes` and `workspace-status`, plus the two mods here.
+- **Mod `stoneage`** (`mod.json`: `{ "place": "none", "title": "Tas Devri Ofisi" }`):
+  - `main.js`: the scene. Seats agents by address; tracks status times; computes the geometry (`geometry()`, zones, desks `D2 = {unit 52, seat 10, deskX 14, w 36, h 45, surface 22}`); runs walkers, grill, bird, critters, toddler, courier, Orca visitors and the machine corner; `render()`.
+  - `nav.js`: `Floor`, an A* depth grid with inflated footprints, a seat way-in corridor, space-time reservations and a per-frame search budget.
+  - `light.js`: day cycle, torch and fire pools, window shafts, ambient occlusion.
+  - `ui.js`: design tokens; wood plank, stone tablet, parchment bubble, leather button; contact shadow; the reduced-motion `loop` switch.
+  - `telemetry.js`: probe JSON → per-machine state.
+  - `strings.js`: UI text (tr; en kept beside it).
+  - `talk.js`: `#ofis` cast and lines.
+  - `pokes.js`: click scenes.
+  - `decor.js`: wall pieces and the windows with their runners.
+  - `art.js`: sprite access and scale.
+  - `sprites.js`: generated sprite sizes, `ANIM` anchors and `LIVE` (animated `.webp`) list.
+  - `windows.js`: generated slice positions in the world image.
+  - `assets/`: built sprites, 4 file px per sprite px.
+- **Mod `stoneage-irc`** (`mod.json` `{ "place": "none" }`): the read-only chat window. It reads `shared("stoneage.irc")` and its only action is closing.
+- **Herdr functions:**
+  - data: `agents`, `terminals` (sub-agent parents), `spaces`, `panes`;
+  - actions: `setAgentOrder`, `run("pane.focus" | "terminal.peek")`, `openOverlay`;
+  - state and timing: `shared` / `setShared` (`stoneage.irc`, `stoneage.birdGone`, `stoneage.babyGone`, `stoneage.reducedMotion`, `space.icons`, `space.colors`), `checking()` (no timers or probes under `herdr-app check`);
+  - external: `exec`, `home`.
+- **Views:** `View`, `div`, `image`, `PathBuilder`, `Background` (for linear-gradient light) from `gpui-kit`.
+- **Art:** all original, generated for this office.
+  - The pipeline is in `mods/stoneage/art-src/`: `build.py` for characters, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
+  - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha.
+  - `dehalo.sh` removes leftover background around generated frames.
+  - `ART-DIRECTION.md` holds the style rules and prompt prefix.
+  - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
+
+## Watch out
+
+- **Programs it runs:**
+  - Machine corner: every 30 s `exec("sh", ["<home>/SAKRU-AI-LAB/scripts/lab-pulse.sh"])`. That is the author's own lab script. Without it (or until it has once answered valid JSON) the corner is not drawn at all, and the social area takes its room. The choice is remembered in `localStorage` `office.machines`.
+  - To use the corner, point `PULSE` in `main.js` at your own script that prints one JSON line:
+    `{"tulpar":{"up":true,"gpu":<0-100|-1>,"mem":<MiB|-1>,"memTotal":<MiB|-1>,"models":<n|-1>},"tengri":{…same…},"llama":<n>,"botPRs":<n>,"tamga":{"up":true,"backup":<bool>,"backups":"ok|warn|unknown"}}`.
+    Missing records and `-1` values show as unknown, never as 0.
+  - Orca visitors: every 30 s `exec("/usr/local/bin/orca", ["orchestration","worker-list","--environment","local","--json"])`, read-only. If Orca is absent, nothing happens.
+- **Network:** none by default. `WEATHER = true` in `main.js` sends your IP to ipapi.co and asks Open-Meteo for the weather.
+- **Rendering rules:**
+  - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.
+  - gpui `loop` is a round trip with a period of at least 100 ms, so it can't move things one way. One-way travel (bird laps, runners) is a new element per pass with a linear `transition`.
+  - Keep render fast; it measured 2.7 ms on average here. A* search has a frame budget.
+- **Pixels:** keep the sprite scale whole (S = 1 or 2). Fractional scales resample the 4× files into soft or uneven pixels, and gpui `image()` has no nearest-neighbour switch.
+- **Light:** sprites can't be relit. Light is translucent shapes and gradients laid over the scene, so keep it subtle.
+- **Hard rule:** nobody overlaps. Use goal deconfliction, wait-and-retry, and animals moving out of a doorway after two waits. There is no straight-line fallback through people.
+- **Language:** all character text is Turkish (`talk.js`, `pokes.js`). UI text is in `strings.js`, with `LANG = "tr"` (`en` is provided).
+- **Sizes:** the strip works from 170 to 520 px tall. Under 210 px the scale drops to S = 1 and machine captions become one line. There are 6 desks minimum, more as agents join.
+
+## Done when
+
+- `herdr-app check mods/stoneage` and `herdr-app check mods/stoneage-irc` pass, and `layout.switch stoneage` shows sidebar, tabs, the office strip, terminals and status bar.
+- With no agents the parchment sign shows. Starting an agent makes a coworker walk in through the door and sit at the first free desk.
+- Working types with code bars; blocked stands with `!` (and the alarm after 5 min); done cheers in confetti; idle walks to the jar and chats in a ring, then naps seated on the couch cushion after 10 min.
+- Nobody walks through furniture or another person. Closing an agent sends them out with a box.
+- The grill goes raw → cooked → eaten to bones, or charred → fire → mammoth sprays it out → courier swaps the meat.
+- Clicking a living thing plays one of its five scenes. `💬 #ofis` opens the chat window; `🐢` stops the decorative loops.
+- The light changes with the hour (try 07:00, 12:00, 18:00, 22:00). The windows show one continuous landscape, and labels stay readable at night.
+- Without a probe script there is no machine corner, and no errors appear in `herdr-app status`.
+- Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.

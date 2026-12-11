@@ -1,0 +1,2296 @@
+// The office: every agent is a coworker with a desk of their own. Working: typing.
+// Idle: they walk to the water cooler and chat; idle long enough, they nap on the couch.
+// Blocked: hand up at their desk (five minutes and the fire alarm goes). Done: cheering in
+// confetti until you look. New agents come in the door; closed ones leave with a box.
+// Sub-agents sit by their parent's desk as interns and graduate when they finish.
+// Three finishes in five minutes and it is feast time: everyone tears a leg off the roast at the hearth. A cat lives here. Lights go down after
+// dark, the windows show the real weather, and the office decorates for the season.
+// Hover anyone to see what they're working on; click them to go to their terminal.
+import { View, div, svg, image } from "gpui-kit";
+import { agents, terminals, spaces, panes, shared, setShared, openOverlay, run, setAgentOrder, exec, checking, home } from "herdr";
+import * as A from "./art.js";
+import * as D from "./decor.js";
+import { Floor } from "./nav.js";
+import * as T from "./talk.js";
+import * as P from "./pokes.js";
+import { readPulse } from "./telemetry.js";
+import { t as TX } from "./strings.js";
+import * as U from "./ui.js";
+import { dayLight, lightLayer } from "./light.js";
+import { SLICES } from "./windows.js";
+
+// Real weather in the windows. Off by default: it sends your IP address to ipapi.co for a
+// rough location, then asks Open-Meteo for the current conditions there.
+const WEATHER = false;
+const WALK_SPEED = 0.16; // px per ms
+// The lab's machines stand in the machine corner and act out their real state, read every 30 s
+// by a read-only probe in the lab repo (GPU use, loaded models, TAMGA reachable, backup window).
+// The machine corner is optional: it appears only on a computer where this probe script exists and has once
+// answered with valid JSON (remembered in localStorage "office.machines"); elsewhere the corner is not drawn and
+// the social area takes its room. See RECIPE.md for the JSON it expects.
+const PULSE = "SAKRU-AI-LAB/scripts/lab-pulse.sh";
+const MACHINES = ["m-tulpar", "m-tengri", "m-tamga"];
+// Places in the world outside (art-src/world.png, fractions of the image): the lake creature's spot on the water,
+// where the pterosaur flock glides (left of the volcano's smoke). Both are far away, so drawn at half / 60 % scale.
+const WORLD = { lake: { x: 0.47, y: 0.665 }, flock: { x: 0.53, y: 0.27 } };
+const CAT_SPEED = 0.12;
+const NAP_AFTER = 10 * 60 * 1000;
+const ALARM_AFTER = 5 * 60 * 1000;
+const SWEAT_AFTER = 30 * 60 * 1000;
+const MUGS_AFTER = 60 * 60 * 1000;
+const PARTY_FINISHES = 3, PARTY_WINDOW = 5 * 60 * 1000, PARTY_LENGTH = 8 * 60 * 1000;
+// The roast shrinks while they eat (full → half → a little → bones); after EAT_TIME the courier brings a fresh lamb.
+const EAT_TIME = 6 * 60 * 1000, PLACE_TIME = 2500;
+// The grill's own life: fresh meat goes on raw and cooks; nobody eats it for a long time and it chars, then
+// catches fire; the mammoth calf puts it out with water from the jar (a trunk holds TRUNK of FIRE_HP, so a
+// big fire takes two trips); the courier swaps burnt meat or bare bones for a fresh raw leg.
+const COOK_TIME = 4 * 60 * 1000, STALE_TIME = 25 * 60 * 1000, CHAR_TIME = 4 * 60 * 1000;
+const FIRE_HP = 100, TRUNK = 60, SNACK_TIME = 20 * 1000;
+const BIRD_PERIOD = 42000;
+const ROAST = ["counter", "counter-half", "counter-little", "counter-bones"];
+const GRAD_BOW = 2500;
+const COUCH_SEATS = 2;
+const MIN_DESKS = 6;
+// 2.5D side-profile desk unit, in sprite px: the stool (with whoever sits on it) on the left, the desk on the right.
+const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 45, surface: 22, screen: [18, 4, 10, 10] };
+// Floor zones across the strip (fractions of the width): entrance, agents, social corner, machine room.
+const ZONES = { entrance: 0.10, agents: 0.45, social: 0.27, machines: 0.18 };
+const FRONT_ROW = 6;
+const DAY = 86400000;
+const CHAT = ["…", "🍖", "lgtm", "ateş?", "🦴", "ship it", "harika", "brb", "taş > kağıt", "🎉", "su?", "hmm", "🦕", "yont!"];
+const PIZZA_CHAT = ["🍖", "nom", "but!", "🍖", "şölen!", "nom nom", "mangal!"];
+const CODE = ["#7fd1b9", "#f2b866", "#9aa8ff", "#e88fb0"];
+const CONFETTI = ["#e05252", "#e0b43d", "#58b368", "#3d8be0", "#9b6bdc", "#e05c8c"];
+// Pictures on the wall; some have something to say.
+const PICTURES = [["pic-cave", "SHIP IT"], ["pic-cave", "LGTM"], ["pic-cave", "AJANLARINIZA\nNAZİK OLUN"], ["pic-cave", "push --force?\nhayır."]];
+// What fills the wall either side of the room when the strip is wide, in this order.
+const WALL_FURNITURE = ["w-shelf", "w-totem", "w-drum", "w-shelf", "w-totem", "w-drum"];
+const HANGING = ["hang-ivy", "hang-pink"];
+const COURIER = "courier";
+// Boxes, in sprite px: how far above the floor a desk's box reaches, and an intern's box.
+const DESK_TOP = 96;
+const INTERN_W = 30, INTERN_H = 44;
+const STATUS = { working: "#3d8be0", blocked: "#e05252", done: "#58c26b", idle: "#9aa0aa" };
+// The sidebar's space colors (mods/my-spaces), by stored name.
+const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+
+
+// WMO weather codes (Open-Meteo) to what the windows show.
+function weatherKind(code) {
+  if (code >= 95) return "storm";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code >= 51) return "rain";
+  if (code === 45 || code === 48) return "fog";
+  if (code >= 2) return "clouds";
+  return "clear";
+}
+
+function season(d) {
+  const m = d.getMonth(), day = d.getDate();
+  if ((m === 11 && day === 31) || (m === 0 && day <= 2)) return "newyear";
+  if (m === 11) return "winter";
+  if (m === 9 || (m === 10 && day <= 7)) return "halloween";
+  if (m === 1 && day === 14) return "valentine";
+  return null;
+}
+
+const rotate = (list, n) => list.map((_, i) => list[(i + n) % list.length]);
+const clock = (d) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+const remote = (address) => address.includes("/");
+// At a desk you sit and type unless there's news: done and blocked stand up.
+const sits = (status) => status !== "done" && status !== "blocked";
+const mugOf = (a) => {
+  const names = `${a?.program?.key ?? ""} ${a?.app ?? ""}`;
+  return Object.entries(A.MUGS).find(([k]) => names.includes(k))?.[1] ?? "t-mug";
+};
+// Live sub-agents under `addr`, however deep.
+// One index per terminal list (rebuilt only when Herdr hands us a new list), walked iteratively with a visited set.
+let KIDS = { all: null, by: new Map() };
+const descendants = (all, addr) => {
+  if (KIDS.all !== all) {
+    const by = new Map();
+    for (const k of all) if (k.state === "live" && k.parent) { if (!by.has(k.parent)) by.set(k.parent, []); by.get(k.parent).push(k); }
+    KIDS = { all, by };
+  }
+  const out = [], seen = new Set([addr]), stack = [...(KIDS.by.get(addr) ?? [])];
+  while (stack.length) {
+    const k = stack.shift();
+    if (seen.has(k.address)) continue;
+    seen.add(k.address); out.push(k);
+    stack.push(...(KIDS.by.get(k.address) ?? []));
+  }
+  return out;
+};
+
+function loadNumber(key) {
+  try { return Number(localStorage.getItem(key)) || null; } catch { return null; }
+}
+function saveNumber(key, n) {
+  try { localStorage.setItem(key, String(n)); } catch {}
+}
+
+export default class Office extends View {
+  init(_props, cx) {
+    this.size = { width: 1400, height: 250 };
+    this.desk = {}; // address -> desk index, kept while the agent lives
+    this.who = {}; // address -> which coworker they are, kept while the agent lives
+    this.at = {}; // walker -> { spot, x, y, fromX, until, dur, face }
+    this.seen = {}; // address -> what we knew last render: { status, who }
+    this.idleSince = {};
+    this.blockedSince = {};
+    this.finishes = []; // when agents finished, for the pizza
+    this.party = null; // { start }
+    this.leaving = {}; // address -> who: closed agents on their way out
+    this.kids = {}; // intern address -> { x, y, name } where it sat last render
+    this.grads = {}; // intern address -> { x, y, name, start }
+    this.away = [];
+    this.hovered = null;
+    this.weather = null;
+    this.started = false;
+    this.cat = { goal: "sit", desk: null, since: Date.now() };
+    this.now = new Date();
+    this.incident = loadNumber("office.incident") ?? Date.now();
+    this.machinesOn = loadNumber("office.machines") === 1; // the machine corner, once a probe has answered here
+    saveNumber("office.incident", this.incident);
+    cx.timer.every(30000, (cx) => { this.now = new Date(); cx.notify(); });
+    this.pulse = null;
+    if (!checking()) {
+      const probe = (cx) => exec("sh", [`${home()}/${PULSE}`], { timeout: 20000 })
+        .then((r) => {
+          // Kept as read; telemetry.js checks each machine on its own (a missing or unreadable part is "unknown").
+          try {
+            const v = JSON.parse(r.stdout.trim());
+            this.pulse = v && typeof v === "object" ? v : null;
+          } catch { this.pulse = null; }
+          if (this.pulse && !this.machinesOn) { this.machinesOn = true; saveNumber("office.machines", 1); }
+          // A new draft PR from an issue bot (count from the probe's botPRs): the courier brings a sealed tablet to the chief's desk.
+          const n = readPulse(this.pulse).botPRs;
+          if (n != null) {
+            if (this.lastBotPRs != null && n > this.lastBotPRs) {
+              // One courier trip per new PR; a second one waits until the first is out of the door.
+              if (this.delivery) this.deliveryQueue = (this.deliveryQueue ?? 0) + (n - this.lastBotPRs);
+              else { this.delivery = { start: Date.now() }; this.deliveryQueue = (this.deliveryQueue ?? 0) + (n - this.lastBotPRs - 1); }
+            }
+            this.lastBotPRs = n;
+          }
+          cx.notify();
+        })
+        .catch(() => { this.pulse = null; cx.notify(); });
+      probe(cx);
+      cx.timer.every(30000, (cx) => probe(cx));
+    }
+    cx.timer.every(9000, (cx) => { if (this.wanderCat()) cx.notify(); });
+    // Orca (optional, only if /usr/local/bin/orca exists): watch the real worker list every 30 s (read-only) and tell handovers in #ofis.
+    this.orca = null; // dispatchId -> { who, state, label }
+    if (!checking()) {
+      const watch = (cx) => exec("/usr/local/bin/orca", ["orchestration", "worker-list", "--environment", "local", "--json"], { timeout: 15000 })
+        .then((r) => { try { this.orcaUpdate(JSON.parse(r.stdout)?.result?.workers ?? [], cx); } catch {} })
+        .catch(() => {});
+      watch(cx);
+      cx.timer.every(30000, (cx) => watch(cx));
+    }
+    // #ofis: the coworkers' mIRC-style channel (talk.js). Cosmetic only: pre-written lines, no model, no actions.
+    this.irc = [];
+    this.saying = {}; // character -> { text, until }
+    if (!checking()) {
+      cx.timer.every(26000, (cx) => {
+        if (Math.random() < 0.8) this.say(T.scene(this.present ?? [], this.idleWho ?? []), cx);
+      });
+      cx.timer.every(47000, (cx) => {
+        const k = ["cat", "mammoth", "baby"][Math.floor(Math.random() * 3)];
+        if (Math.random() < 0.6) this.say(T.animal(k), cx);
+      });
+    }
+    // Hunger: now and then someone idle walks over for a bite of the cooked roast.
+    if (!checking()) {
+      cx.timer.every(90000, (cx) => {
+        const gr = this.grill, idle = (this.hereNow ?? []).filter((a) => a.status === "idle");
+        if (gr?.stage === "cooked" && !this.party && !this.snack && idle.length && Math.random() < 0.4) {
+          const a = idle[Math.floor(Math.random() * idle.length)];
+          this.snack = { addr: a.address, until: Date.now() + SNACK_TIME };
+          cx.notify();
+        }
+      });
+      // The bird stretches its wings now and then: one lap of the room.
+      cx.timer.every(150000, (cx) => { if (Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } });
+      // The calf gets bored: water up, aim at the pterodactyl.
+      cx.timer.every(60000, (cx) => {
+        if (!this.mTask && !this.birdGoneToday() && Math.random() < 0.35) { this.mTask = { kind: "bird", phase: "toJar" }; cx.notify(); }
+      });
+    }
+    // The family's little ones: the toddler crawls about, the mammoth calf trots after people and naps by the couch.
+    this.critters = { baby: { since: 0 }, mammoth: { since: 0 } };
+    cx.timer.every(13000, (cx) => { if (this.wanderCritters()) cx.notify(); });
+    if (WEATHER) {
+      this.refreshWeather(cx);
+      cx.timer.every(30 * 60 * 1000, (cx) => this.refreshWeather(cx));
+    }
+  }
+
+  refreshWeather(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        if (!this.where) {
+          const r = await fetch("https://ipapi.co/json/");
+          const j = await r.json();
+          if (typeof j.latitude === "number") this.where = { lat: j.latitude.toFixed(1), lon: j.longitude.toFixed(1) };
+        }
+        if (!this.where) return;
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${this.where.lat}&longitude=${this.where.lon}&current=weather_code`);
+        const j = await r.json();
+        this.weather = weatherKind(j.current?.weather_code ?? 0);
+        cx.notify();
+      } catch {}
+    });
+  }
+
+  // Desks are handed out once, lowest free first, so nobody swaps seats. Agents that
+  // closed head for the door with a box.
+  seat(list, door, cx) {
+    const live = new Set(list.map((a) => a.address));
+    for (const k of Object.keys(this.desk)) {
+      if (live.has(k)) continue;
+      const at = this.at[k];
+      // (Orca visitors are not tracked like agents; their character is in `this.who`.)
+      const whoLeaving = this.seen[k]?.who ?? (k.startsWith("orca:") ? this.who[k] : null);
+      if (this.started && at && whoLeaving) {
+        this.leaving[k] = whoLeaving;
+        this.say([{ ...T.partLine(whoLeaving), delay: 0 }], cx);
+        this.walk(`leave:${k}`, "door", door.x, door.y, WALK_SPEED, cx, this.posOf(at, Date.now()));
+      }
+      delete this.desk[k]; delete this.at[k]; delete this.idleSince[k]; delete this.blockedSince[k]; delete this.seen[k];
+    }
+    const taken = new Set(Object.values(this.desk));
+    for (const a of list) {
+      if (a.address in this.desk) continue;
+      let i = 0;
+      while (taken.has(i)) i++;
+      this.desk[a.address] = i;
+      taken.add(i);
+    }
+  }
+
+  // Who each agent is: picked from the cast by their terminal address, moving on to the
+  // next coworker when that one is already in today.
+  cast(list) {
+    const live = new Set(list.map((a) => a.address));
+    for (const k of Object.keys(this.who)) if (!live.has(k)) delete this.who[k];
+    const taken = new Set(Object.values(this.who));
+    for (const a of list) {
+      if (this.who[a.address]) continue;
+      this.joined = [...(this.joined ?? []), a.address];
+      // Roles: the agent program decides the character when that one is free.
+      const prog = `${a?.program?.key ?? ""} ${a?.app ?? ""}`;
+      const role = Object.entries(A.ROLES).find(([k, who]) => prog.includes(k) && A.CAST.includes(who) && !taken.has(who))?.[1];
+      if (role) { this.who[a.address] = role; taken.add(role); continue; }
+      let i = A.hashOf(a.address) % A.CAST.length;
+      for (let n = 0; n < A.CAST.length && taken.has(A.CAST[i]); n++) i = (i + 1) % A.CAST.length;
+      this.who[a.address] = A.CAST[i];
+      taken.add(A.CAST[i]);
+    }
+  }
+
+  // Since-when for idle and blocked, finishes for the pizza, and the incident sign.
+  track(list, now, cx) {
+    const changed = {};
+    for (const s of spaces()) for (const t of s.tabs ?? []) changed[t.id] = t.changed_at;
+    for (const a of list) {
+      const was = this.seen[a.address]?.status;
+      if (a.status !== "idle") delete this.idleSince[a.address];
+      else this.idleSince[a.address] ??= changed[a.tab] ?? now;
+      if (a.status !== "blocked") delete this.blockedSince[a.address];
+      else this.blockedSince[a.address] ??= was === "blocked" || !was ? (changed[a.tab] ?? now) : now;
+      if (this.started && a.status === "done" && was && was !== "done") { this.finishes.push(now); this.tally(now); }
+      if (this.started && was && was !== a.status && (a.status === "done" || a.status === "blocked") && this.who[a.address])
+        this.say(T.react(this.who[a.address], a.status, this.present ?? []), cx);
+      this.seen[a.address] = { status: a.status, who: this.who[a.address] };
+    }
+    this.finishes = this.finishes.filter((t) => now - t < PARTY_WINDOW);
+    if (!this.party && this.finishes.length >= PARTY_FINISHES) {
+      this.party = { start: now };
+      this.finishes = [];
+      cx.timer.after(PARTY_LENGTH + 50, (cx) => { this.party = null; cx.notify(); });
+    }
+    if (list.some((a) => a.status === "blocked") && now - this.incident > 60000) {
+      this.incident = now;
+      saveNumber("office.incident", now);
+    }
+  }
+
+  // Starts a walk when a walker's spot changes; returns where it is heading now (the current straight leg).
+  // `start`: where a new walker appears (the door), instead of at its spot. `hop`: a last jump off the floor
+  // (the cat onto a desk). Paths come from the floor grid (nav.js): around furniture, people and other walkers.
+  walk(key, spot, x, y, speed, cx, start, hop) {
+    const now = Date.now();
+    let at = this.at[key];
+    const waitOver = at?.waitUntil && now >= at.waitUntil;
+    if (at && at.spot === spot && at.gx === x && at.gy === y && !waitOver) return this.leg(at, now, cx);
+    const F = this.floor;
+    const others = this.others(key, now);
+    if (!at && !start) {
+      // Appearing in place (first draw): still on a spot of its own.
+      const end = hop ?? (F ? F.freeSpot({ x, y }, others.taken) ?? { x, y } : { x, y });
+      at = this.at[key] = { spot, gx: x, gy: y, hop, pts: [{ x: end.x, y: end.y, t: 0, top: Boolean(hop) }], until: 0, face: 1 };
+      return this.leg(at, now, cx);
+    }
+    const fresh = !at;
+    // New arrivals come through the door one at a time (~0.9 s apart), so two never appear on the same spot.
+    let t0 = now;
+    if (fresh) { t0 = Math.max(now + 80, this.doorSlot ?? 0); this.doorSlot = t0 + 900; }
+    let from = at ? this.posOf(at, now) : { x: start.x, y: start.y };
+    const lead = [];
+    if (at?.hop && Math.abs(from.y - at.hop.y) < 1) {
+      // Down from the desk first, back to where the jump started.
+      lead.push({ x: from.x, y: from.y, t: t0, top: true });
+      from = { x: at.ex ?? at.gx, y: at.ey ?? at.gy };
+    }
+    const tStart = lead.length ? t0 + 350 : t0;
+    let pts = null;
+    let goal = { x, y };
+    try {
+      if (F) {
+        // Rule: nobody walks through anybody, and nobody ends up standing inside someone else.
+        goal = hop ? goal : F.freeSpot({ x, y: F.clampY(y) }, others.taken);
+        if (!goal) throw new Error("no free spot");
+        pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still);
+      }
+    } catch { pts = null; }
+    if (F && !pts) {
+      // No free way right now: stay put and try again shortly. Animals near the goal make way; after a few tries
+      // the walker settles for the nearest open floor beside the goal (never through anybody).
+      const waits = (at && at.gx === x && at.gy === y ? at.waits ?? 0 : 0) + 1;
+      if (waits >= 2 && !["cat", "mammoth", "baby", "tortoise"].includes(key)) this.nudgeAnimals({ x, y }, cx);
+      if (waits >= 5) {
+        const alt = F.openSpotNear({ x, y: F.clampY(y) }, others.taken);
+        const p2 = alt && F.plan({ x: from.x, y: F.clampY(from.y) }, alt, speed, tStart, others.movers, others.still);
+        if (p2) {
+          at = this.at[key] = { spot, gx: x, gy: y, ex: alt.x, ey: alt.y, pts: [...lead, ...p2], until: p2[p2.length - 1].t, face: at?.face ?? 1, alt: true };
+          return this.leg(at, now, cx);
+        }
+      }
+      const here = { x: from.x, y: from.y, t: now };
+      at = this.at[key] = { spot, gx: x, gy: y, hop: at?.hop, pts: [...lead, here], until: 0, face: at?.face ?? 1, waitUntil: now + 1200, waits };
+      cx.timer.after(1250, (cx) => cx.notify());
+      return this.leg(at, now, cx);
+    }
+    // No floor yet: straight there, as before.
+    pts ??= [{ x: from.x, y: from.y, t: tStart }, { x, y, t: tStart + Math.max(400, Math.hypot(x - from.x, y - from.y) / speed) }];
+    if (F && Math.abs(from.y - pts[0].y) > 0.5) pts.unshift({ x: from.x, y: from.y, t: tStart - 1 });
+    const last = pts[pts.length - 1];
+    if (F && !hop && Math.abs(last.y - goal.y) > 0.5) pts.push({ x: goal.x, y: goal.y, t: last.t + 200 });
+    if (hop) pts.push({ x: hop.x, y: hop.y, t: pts[pts.length - 1].t + 350, top: true });
+    const all = [...lead, ...pts];
+    const endPt = pts[pts.length - 1 - (hop ? 1 : 0)];
+    at = this.at[key] = { spot, gx: x, gy: y, ex: endPt.x, ey: endPt.y, hop, pts: all, until: all[all.length - 1].t, face: at?.face ?? 1,
+      hiddenUntil: fresh ? t0 : 0 };
+    if (spot === "door" || fresh) this.doorUntil = Math.max(this.doorUntil ?? 0, fresh ? t0 + 1800 : at.until);
+    if (F && !hop) this.yieldTo(key, endPt, at.until, now, cx);
+    return this.leg(at, now, cx);
+  }
+
+  // Everyone else on the floor for `key`: who is walking (their timed paths), who is standing (their spots), and
+  // every spot that is taken now or will be once the walkers arrive.
+  others(key, now) {
+    const movers = [], still = [], taken = [];
+    for (const [k, o] of Object.entries(this.at)) {
+      if (k === key || !o.pts || o.hop && now >= o.until) continue; // (a cat asleep up on a desk is not in the way)
+      const end = o.pts[o.pts.length - 1];
+      if (now < o.until) { movers.push({ pts: o.pts }); taken.push({ x: end.x, y: end.y }); }
+      else { const p = { x: end.x, y: end.y }; still.push(p); taken.push(p); }
+    }
+    return { movers, still, taken };
+  }
+
+  // Someone just picked a spot to stand on: anybody whose remaining path crosses it after they get there walks
+  // around instead (re-planned from where they are now).
+  yieldTo(key, spot, arrive, now, cx) {
+    const F = this.floor;
+    for (const [k, o] of Object.entries(this.at)) {
+      if (k === key || !o.pts || now >= o.until || o.hop) continue;
+      let hit = false;
+      for (let t = Math.max(now, arrive); t <= o.until && !hit; t += 120) {
+        const p = Floor.at(o.pts, t);
+        hit = p && Math.abs(p.x - spot.x) < F.rx && Math.abs(p.y - spot.y) < F.ry;
+      }
+      if (!hit) continue;
+      const others = this.others(k, now);
+      const from = this.posOf(o, now);
+      const pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: o.ex ?? o.gx, y: F.clampY(o.ey ?? o.gy) },
+        (Math.hypot(o.pts[o.pts.length - 1].x - o.pts[0].x, o.pts[o.pts.length - 1].y - o.pts[0].y) / Math.max(1, o.until - o.pts[0].t)) || WALK_SPEED,
+        now, others.movers, others.still);
+      if (pts) { o.pts = pts; o.until = pts[pts.length - 1].t; o.armed = null; }
+      else { o.pts = [{ x: from.x, y: from.y, t: now }]; o.until = 0; o.waitUntil = now + 1200; cx.timer.after(1250, (cx) => cx.notify()); }
+    }
+  }
+
+  // Where a walker is right now, between the points of its path.
+  posOf(at, now) {
+    if (!at.pts) return { x: at.x, y: at.y };
+    return Floor.at(at.pts, now) ?? at.pts[at.pts.length - 1];
+  }
+
+  // The leg being walked now: `x, y` its end, `fromX, fromY` its start, `dur` how long it takes, `cy` the depth
+  // right now (for drawing order). Asks for a redraw when the leg ends so the next one starts.
+  leg(at, now, cx) {
+    const pts = at.pts;
+    let i = pts.findIndex((p) => p.t > now);
+    if (i < 0) i = pts.length - 1;
+    const b = pts[i], a = pts[Math.max(0, i - 1)];
+    Object.assign(at, { x: b.x, y: b.y, fromX: a.x, fromY: a.y, dur: i > 0 ? Math.max(1, b.t - a.t) : 1 });
+    at.cy = this.posOf(at, now).y;
+    if (b.x !== a.x) at.face = Math.sign(b.x - a.x);
+    if (now < b.t && at.armed !== b.t) {
+      at.armed = b.t;
+      cx.timer.after(b.t - now + 15, (cx) => cx.notify());
+    }
+    return at;
+  }
+
+  // The floor for this frame: every footprint on it, inflated so walkers keep their distance.
+  buildFloor(g, W, H, here, all, deskCount) {
+    const S = g.S;
+    const F = new Floor(W, g.door.y - 2 * S, H - 2 * S, 3 * S, 11 * S, 5 * S); // personal space: 22 px across, 10 px in depth
+    const padX = 5 * S, padY = 2 * S;
+    const put = (x, w, base, depth, shadow) => F.put(x, w, base, depth, padX, padY, shadow);
+    // A desk unit: stool + desk, about 11 sprite px deep.
+    for (let i = 0; i < deskCount; i++) {
+      const d = g.deskPos(i);
+      put(d.x + (D2.seat - 7) * S, (D2.deskX + D2.w - D2.seat + 7) * S, d.y, 11 * S);
+    }
+    const at = g.at;
+    const prop = (key, w, depth) => { if (at[key] != null) put(at[key], w, g.base[key], depth); };
+    prop("counter", A.w("counter"), 8 * S);
+    prop("cooler", A.w("cooler"), 6 * S);
+    prop("couch", A.w("couch-lavender"), 11 * S);
+    prop("tree", A.w("cattree"), 6 * S);
+    if (A.SIZE["t-dinonest"]) prop("dinonest", A.w("t-dinonest"), 5 * S);
+    if (A.SIZE["t-tortoisehome"]) prop("tortoisehome", A.w("t-tortoisehome"), 10 * S);
+    prop("plantL", A.w("fig") * 0.45, 5 * S); // footprint = the pot (the fronds are high above)
+    if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, 5 * S);
+    prop("umbrellas", A.w("umbrellas"), 4 * S);
+    if (this.machinesOn) for (const m of MACHINES) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), 10 * S);
+    for (const a of here) {
+      const n = Math.min(3, descendants(all, a.address).length);
+      if (!n || this.desk[a.address] == null) continue;
+      const d = g.deskPos(this.desk[a.address]);
+      put(d.x + D2.deskX * S, (n - 1) * 13 * S + INTERN_W * S, d.y + 3 * S, 4 * S, false); // where interns() draws them
+    }
+    return F;
+  }
+
+
+  // Where everything stands. The room is laid out left to right and centered; when the
+  // strip is too narrow for all of it, the extras by the door and the couch go first.
+  // Where everything stands, in shallow 2.5D. The floor is a deep band (back wall → front edge) split into zones:
+  // entrance 10 % (door, umbrellas, plant, the tortoise's corner), agents 60 % (desks in two staggered rows, so
+  // neighbours never stand in front of each other), social 16 % (couch at the back, grill and water jar in front),
+  // machines 14 % (two at the back, one in front, room left for more). Every piece has its own depth (`base`).
+  geometry(W, H, deskCount) {
+    const P = A.P, S = A.S;
+    const floorY = H - 30; // the front row's feet (their nameplates end ~11 px above the strip's bottom edge)
+    const depth = Math.max(100, Math.min(170, Math.round(H * 0.46)));
+    const wallBottom = H - depth - 8;
+    const wallBase = wallBottom + 2 * P; // where things against the back wall stand
+    const backY = wallBottom + Math.round(depth * 0.45); // the back row's feet
+    const midY = Math.round((backY + floorY) / 2);
+    const zx = (k) => Math.round(W * k);
+    // without a machine corner the social area runs to the right wall
+    const Z = this.machinesOn ? ZONES : { ...ZONES, social: ZONES.social + ZONES.machines, machines: 0 };
+    const xA = zx(Z.entrance), xS = zx(Z.entrance + Z.agents), xM = zx(Z.entrance + Z.agents + Z.social);
+    const cols = Math.max(deskCount, MIN_DESKS);
+    const colW = (xS - xA) / cols;
+    const unitW = D2.unit * S;
+    const deskPos = (i) => ({ x: Math.round(xA + (i + 0.5) * colW - unitW / 2), y: i % 2 === 0 ? backY : floorY, back: i % 2 === 0 });
+    const seat = (i) => { const d = deskPos(i); return { x: d.x + D2.seat * S, y: d.y }; };
+    const deskRect = (i) => { const d = deskPos(i); return { left: d.x + D2.deskX * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
+    const at = {}, base = {};
+    const place = (key, x, y) => { at[key] = Math.round(x); base[key] = Math.round(y); };
+    // entrance
+    const doorX = Math.max(10, Math.round(xA / 2 - A.w("door") / 2 - 10 * S));
+    place("door", doorX, wallBase);
+    if (doorX + A.w("door") + 4 * S + A.w("umbrellas") < xA - 4 * S) place("umbrellas", doorX + A.w("door") + 4 * S, wallBase + 2 * S);
+    if (xA > A.w("fig") * 0.45 + 30 * S) place("plantL", xA - A.w("fig") * 0.45 - 4 * S, midY - 4 * S);
+    // the front-left corner: the cleaning tortoise's hut, and Dino's nest right beside it
+    const hutW = A.SIZE["t-tortoisehome"] ? A.w("t-tortoisehome") : 0;
+    if (hutW) place("tortoisehome", 6 * S, floorY - 2 * S);
+    // social, in depth: couch and cat tree at the back, the water jar on its rug in the middle (people chat in a ring
+    // around it), the grill at the front, Dino's nest by the couch; the bird's nest-cage hangs on the wall above.
+    const sw = xM - xS;
+    place("couch", xS + 8 * S, backY - 6 * S);
+    // (no machine corner: the palm stands in the right corner, so the tower and nest step left of it)
+    const cornerPad = !this.machinesOn && A.SIZE["palm"] ? A.w("palm") * 0.4 + 10 * S : 0;
+    place("tree", xM - A.w("cattree") - 10 * S - cornerPad, backY - 8 * S);
+    // Dino's nest on the floor right beside the stone tower (its side towards the room), a little in front of it
+    if (A.SIZE["t-dinonest"]) place("dinonest", xM - A.w("cattree") - 10 * S - cornerPad - A.w("t-dinonest") - 2 * S, backY - 2 * S);
+    place("cooler", Math.round(xS + sw * 0.56 - A.w("cooler") / 2), midY + 2 * S);
+    place("counter", Math.round(xS + sw * 0.16), floorY);
+
+    if (this.portraitAt != null) place("birdnest", this.portraitAt + 102, 12 + A.h("w-birdnest"));
+    else place("birdnest", Math.round(xS + sw * 0.40), wallBottom - 8 * S);
+    // machines: side by side on one baseline (none in front of another), captions above; scaled to fit the zone
+    const mGap = 6 * S, mWidths = MACHINES.map((m) => A.w(`${m}-idle`));
+    const mScale = Math.max(0.6, Math.min(1, (W - xM - 10 * S - mGap * (MACHINES.length - 1)) / mWidths.reduce((a, b) => a + b, 0)));
+    let mx = xM + 4 * S;
+    if (this.machinesOn) MACHINES.forEach((m, k) => { place(m, Math.round(mx), midY + 2 * S); mx += mWidths[k] * mScale + mGap; });
+    // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
+    if (A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
+    return {
+      P, S, floorY, backY, midY, wallBottom, wallBase, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
+      zones: { xA, xS, xM }, nestByPortrait: this.portraitAt != null,
+      zoneX: at.counter, coolerX: at.cooler, couchX: at.couch, doorX: at.door, start: 0, end: W,
+      door: { x: at.door + A.w("door") / 2, y: wallBase + 2 * S },
+    };
+  }
+
+
+  // Picks the cat's next stop: a nap on an empty desk, or a sit somewhere on the floor.
+  wanderCat(force = false) {
+    const g = this.g;
+    if (!g) return false;
+    const c = this.cat;
+    if (force) { const sp = this.safeSpot(g); if (sp) { this.cat = { goal: "sit", desk: null, x: sp.x, since: Date.now() }; return true; } }
+    if (c.goal === "sleep" && this.away.includes(c.desk) && Date.now() - c.since < 60000) return false;
+    if (c.goal === "nest" && Date.now() - c.since < 180000) return false; // a proper nap in its own nest
+    const r = Math.random();
+    // its own nest beside the stone tower: its favourite place to sleep
+    if (g.at.dinonest != null && r < 0.4) {
+      this.cat = { goal: "nest", desk: null, since: Date.now() };
+    } else if (this.away.length && r < 0.65) {
+      this.cat = { goal: "sleep", desk: this.away[Math.floor(Math.random() * this.away.length)], since: Date.now() };
+    } else {
+      const span = g.zones.xM - g.x0;
+      this.cat = { goal: "sit", desk: null, x: Math.round(g.x0 + Math.random() * span), since: Date.now() };
+    }
+    return true;
+  }
+
+  // The visiting Orca workers as agent-like records (no pane: clicks do nothing; hover shows the card).
+  orcaFakes() {
+    return Object.entries(this.orcaVisitors ?? {}).map(([id, v]) => {
+      const key = v.agent.split("/")[0] || "opencode";
+      return { address: `orca:${id}`, status: v.phase === "work" ? "working" : "done", pane: null, tab: null, space: null,
+        space_name: "Orca", tab_name: v.label, title: `Orca iş kartı: ${v.label}`, program: { key, name: key }, app: key, focused: false };
+    });
+  }
+
+  // New, finished and failed Orca workers since the last look. The first look only takes stock (no old news).
+  orcaUpdate(workers, cx) {
+    const first = this.orca == null;
+    const seen = this.orca ?? {};
+    const next = {};
+    for (const w of workers) {
+      const id = w.dispatchId;
+      if (!id) continue;
+      const who = T.orcaWho(w.agent);
+      const label = String(w.workspace ?? "").split("/").pop() || "iş";
+      const st = w.outcome === "in_progress" || w.liveness === "live" && !["succeeded", "failed"].includes(w.state) ? "busy"
+        : w.state === "succeeded" ? "done" : w.state === "failed" ? "failed" : "other";
+      next[id] = { who, state: st, label };
+      // The worker comes to the office while it works (also on the first look); a finished one delivers its tablet.
+      this.orcaVisitors ??= {};
+      if (st === "busy" && !this.orcaVisitors[id]) this.orcaVisitors[id] = { agent: String(w.agent ?? ""), label, phase: "work" };
+      if (st === "done" && this.orcaVisitors[id]?.phase === "work") this.orcaVisitors[id].phase = "deliver";
+      if ((st === "failed" || st === "other") && this.orcaVisitors[id]) delete this.orcaVisitors[id];
+      if (first) continue;
+      const was = seen[id]?.state;
+      if (!was && st === "busy") this.say(T.orcaEvent("start", who, label), cx);
+      else if (was === "busy" && st === "done") this.say(T.orcaEvent("done", who, label), cx);
+      else if (was === "busy" && st === "failed") this.say(T.orcaEvent("fail", who, label), cx);
+    }
+    for (const id of Object.keys(this.orcaVisitors ?? {})) if (!next[id]) delete this.orcaVisitors[id]; // worker gone from Orca
+    this.orca = next;
+    this.orcaBusy = Object.values(next).filter((o) => o.state === "busy").length;
+    cx.notify();
+  }
+
+  // Clicked: one of the target's five little scenes (pokes.js), at random. `target` names the clicked thing,
+  // `who` whose lines and moves to use.
+  poke(target, who, cx) {
+    const now = Date.now();
+    this.fx ??= {};
+    const p = P.pickPoke(who, this.fx[target]?.i);
+    this.fx[target] = { ...p, until: now + 3600 };
+    this.say([{ who, text: p.text, delay: 0 }], cx);
+    this.wakeAt(`fx-${target}`, now + 3650, cx);
+    if (p.bite) {
+      const gr = this.grill, cand = this.hereNow ?? [];
+      const hungry = cand.filter((a) => a.status === "idle" && !a.address.startsWith("orca:"));
+      if (gr?.stage === "cooked" && hungry.length && !this.snack) {
+        const a = hungry[Math.floor(Math.random() * hungry.length)];
+        this.snack = { addr: a.address, until: now + SNACK_TIME };
+      } else if (gr?.stage !== "cooked") this.say([{ who: "kaya", text: gr?.stage === "raw" ? "et daha çiğ, sabır! 🥩" : "yiyecek bir şey yok ki 😢", delay: 1800 }], cx);
+    }
+    if (p.sweep) this.tortoiseShow = now + 3400;
+    cx.notify();
+  }
+
+  fxFor(target) {
+    const f = this.fx?.[target];
+    return f && Date.now() < f.until ? f : null;
+  }
+
+  // The body move of a scene, around whatever is drawn.
+  // (gpui-kit rejects a loop period under 100 ms and the whole render fails, so every period here is ≥ 120.)
+  moveWrap(el, f, S) {
+    if (!f || f.move === "none") return el;
+    const w = div().absolute().left(0).top(0).size_full().child(el);
+    const loop = (prop, from, to, period, easing) => w.loop(prop, { from, to, period: Math.max(120, period), ...(easing ? { easing } : {}) });
+    if (f.move === "bounce") return loop("top", 0, -4 * S, 260);
+    if (f.move === "hop") return loop("top", 0, -9 * S, 460, "ease-out");
+    if (f.move === "shake") return loop("left", -2 * S, 2 * S, 120);
+    return loop("left", -1.2 * S, 1.2 * S, 320); // wobble
+  }
+
+  // The little effect of a scene, over a box `w` × `h` px (top-left at 0,0).
+  fxEls(f, w, h, S) {
+    if (!f) return [];
+    const at = (k, n) => w / 2 + (k - (n - 1) / 2) * 7 * S;
+    const float = (k, glyph, color, size = 11) => div().absolute().left(at(k, 3)).text_size(size).font_bold().text_color(color).child(glyph)
+      .loop("top", { from: h * 0.18, to: h * 0.02 - k * 2 * S, period: 900 + k * 180 }).loop("opacity", { from: 0.35, to: 1, period: 600 + k * 120 });
+    switch (f.fx) {
+      case "hearts": return [0, 1, 2].map((k) => float(k, "❤", "#ff5f7e"));
+      case "notes": return [0, 1, 2].map((k) => float(k, k % 2 ? "♫" : "♪", "#6b4fbf", 12));
+      case "sparkles": return [0, 1, 2].map((k) => float(k, "✦", "#ffd24a", 10));
+      case "stars": return [0, 1, 2].map((k) => float(k, "★", "#ffb400", 10));
+      case "zz": return [0, 1].map((k) => float(k, k ? "Z" : "z", "#8b78d6", 10 + k * 3));
+      case "steam": return [0, 1, 2].map((k) => div().absolute().left(at(k, 3)).size(4 * S).rounded_full().bg("#f2efe9")
+        .loop("top", { from: h * 0.25, to: h * 0.02, period: 1100 + k * 200 }).loop("opacity", { from: 0, to: 0.8, period: 800 + k * 150 }));
+      case "sweat": case "tears": return [0, 1].map((k) => div().absolute().left(w / 2 + (k ? 6 : -9) * S).top(h * 0.22 + k * 2 * S)
+        .w(2 * S).h(3 * S).rounded(2 * S).bg("#8fd0f5").loop("opacity", { from: 0, to: 1, period: 700 + k * 260 }));
+      case "dust": return [0, 1, 2, 3].map((k) => div().absolute().left(w / 2 + (k - 1.5) * 6 * S).top(h - 4 * S).size(3 * S).rounded_full()
+        .bg("#cdb99a").loop("opacity", { from: 0, to: 0.85, period: 500 + k * 110 }));
+      case "roar": return [div().absolute().left(w / 2 - 22 * S).top(h * 0.05).px(4).rounded(6).bg("#fff4e0").border_1().border_color("#b03a2e")
+        .text_size(12).font_bold().text_color("#b03a2e").child("RAWR!").loop("opacity", { from: 0.55, to: 1, period: 180 })];
+      default: return [];
+    }
+  }
+
+  // One redraw per (purpose, deadline): calling it again for the same deadline does nothing, so renders that
+  // happen for other reasons never pile up extra timers.
+  wakeAt(key, t, cx) {
+    this.wakes ??= {};
+    const at = Math.round(t / 50) * 50;
+    // One live wake per key: an earlier one still pending covers this one (the render it causes re-arms), and a
+    // replaced timer does nothing when it fires (no stray redraws piling up).
+    const pending = this.wakes[key];
+    if (pending != null && pending <= at && pending > Date.now()) return;
+    this.wakes[key] = at;
+    cx.timer.after(Math.max(30, at - Date.now() + 20), (cx) => {
+      if (this.wakes[key] !== at) return;
+      delete this.wakes[key]; cx.notify();
+    });
+  }
+
+  // Lines go out one by one (each after its delay): into the channel log (shared with the stoneage-irc window)
+  // and as a speech bubble over the speaker for a few seconds.
+  say(lines, cx) {
+    let t = 0;
+    for (const line of lines) {
+      t += line.delay ?? 0;
+      cx.timer.after(Math.max(1, t), (cx) => this.post(line, cx));
+    }
+  }
+
+  post(line, cx) {
+    const d = new Date();
+    const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    this.irc.push({ time, who: line.who, text: line.text, kind: line.kind ?? (line.text.startsWith("/me ") ? "action" : "msg") });
+    this.irc = this.irc.slice(-150);
+    if (line.who) this.saying[line.who] = { text: line.text.startsWith("/me ") ? `*${line.text.slice(4)}*` : line.text, until: Date.now() + 4800 };
+    setShared("stoneage.irc", { log: this.irc, nicks: this.nicklist ?? [] });
+    cx.notify();
+    cx.timer.after(4900, (cx) => cx.notify());
+  }
+
+  // Light through the cave openings: a soft beam from each window down the wall, a bright patch on the floor in
+  // front of it and a few motes of dust floating in it (in place: drift + twinkle). Warm by day, faint blue by night.
+  // Plus a gentle vignette on the strip's ends. All of it is painted behind the people and furniture.
+  windowLight(g, H, sky) {
+    const S = g.S, night = Boolean(sky.stars);
+    const col = night ? "#9fb8ff" : "#fff1c8";
+    const els = [];
+    (this.windowRects ?? []).forEach((r, i) => {
+      const cxw = r.x + r.w / 2, top = r.y + r.h * 0.75, bottom = g.floorY + 6 * S;
+      // beam: stacked bands, wide and faint at the floor, narrow and brighter at the window
+      for (let k = 0; k < 6; k++) {
+        const t = k / 5, w = r.w * (0.42 + 0.5 * t), y0 = top + (bottom - top) * t * 0.82;
+        els.push(div().absolute().left(cxw - w / 2 + (night ? 0 : 6 * S * t)).top(y0).w(w).h((bottom - top) * 0.2 + 2)
+          .bg(col).opacity((night ? 0.025 : 0.045) * (1 - t * 0.55)));
+      }
+      // patch on the floor
+      els.push(div().absolute().left(cxw - r.w * 0.55 + (night ? 0 : 7 * S)).top(g.floorY - 3 * S).w(r.w * 1.1).h(14 * S)
+        .rounded_full().bg(col).opacity(night ? 0.05 : 0.09));
+      if (!night) for (let k = 0; k < 4; k++) {
+        const mx = cxw - r.w * 0.25 + ((i * 37 + k * 23) % Math.max(10, Math.round(r.w * 0.5)));
+        const my = top + 10 + ((i * 53 + k * 41) % Math.max(10, Math.round(bottom - top - 30)));
+        els.push(div().absolute().left(mx).top(my).size(Math.max(2, S)).rounded_full().bg("#fffbe8")
+          .loop("opacity", { from: 0.1, to: 0.75, period: 1800 + k * 470 })
+          .loop("left", { from: mx - 3 * S, to: mx + 3 * S, period: 5200 + k * 900 })
+          .loop("top", { from: my - 2 * S, to: my + 2 * S, period: 4300 + k * 700 }));
+      }
+    });
+    // vignette on both ends of the strip
+    const W = this.size.width;
+    for (let k = 0; k < 5; k++) {
+      const w = 26 * (5 - k);
+      els.push(div().absolute().left(0).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
+      els.push(div().absolute().left(W - w).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
+    }
+    return els;
+  }
+
+  // A tiny mIRC window button in the corner: opens the #ofis channel as a window.
+  // Every window looks out on the same world (art-src/world.png), at the part behind its place on the wall.
+  sliceAt(x, W) {
+    const k = Math.max(0, Math.min(SLICES.length - 1, Math.round(((x + 60) / Math.max(1, W)) * SLICES.length - 0.5)));
+    if (this.nextSlices && !this.nextSlices.includes(k)) this.nextSlices.push(k);
+    return k;
+  }
+
+  // Life in the world outside, each at its fixed place in it, seen by whichever window shows that place: the lake
+  // creature surfaces now and then (every 150 s for ~4 s, from a fixed clock so every render agrees); by day a small
+  // flock of pterosaurs glides by the volcano, bobbing on the warm air. Nothing at night.
+  windowLife(k, sky, w, h) {
+    if (sky.stars) return null;
+    const sl = SLICES[k];
+    // world fractions -> position inside the view box `cl` of a window w x h
+    // the windows' views overlap, so a thing is shown only in the shown window whose view is centred nearest to it
+    const shown = this.shownSlices?.length ? this.shownSlices : [k];
+    const nearest = (fx) => shown.reduce((b, i) => (Math.abs((SLICES[i].x0 + SLICES[i].x1) / 2 - fx) < Math.abs((SLICES[b].x0 + SLICES[b].x1) / 2 - fx) ? i : b), shown[0]);
+    const at = (fx, fy, cl) => {
+      if (nearest(fx) !== k) return null;
+      if (fx < sl.x0 || fx > sl.x1 || fy < sl.y0 || fy > sl.y1) return null;
+      const px = ((fx - sl.x0) / (sl.x1 - sl.x0)) * w - cl.x, py = ((fy - sl.y0) / (sl.y1 - sl.y0)) * h - cl.y;
+      return px > 6 && px < cl.w - 6 && py > 4 && py < cl.h + 10 ? { x: px, y: py } : null;
+    };
+    const out = [];
+    const now = Date.now();
+    if (A.ANIM["lakemonster"]) {
+      const P = 150000, SHOW = 3840, t = now % P, visible = t < SHOW;
+      this.wakeAt("lake", now - t + (visible ? SHOW : P) + 20, this.cxNow);
+      if (visible) out.push((cl) => { const p = at(WORLD.lake.x, WORLD.lake.y, cl); return p ? [div().id(`lake-${Math.floor(now / P)}`).absolute().left(0).top(0).size_full().child(A.clip("lakemonster", p.x, p.y, A.S * 0.5))] : []; });
+    }
+    if (A.ANIM["pteroflock"]) out.push((cl) => {
+      const p = at(WORLD.flock.x, WORLD.flock.y, cl);
+      return p ? [div().absolute().left(0).top(0).size_full().loop("top", { from: 0, to: 4, period: 2600 })
+        .child(div().absolute().left(0).top(0).size_full().loop("left", { from: -6, to: 6, period: 7000 }).child(A.clip("pteroflock", p.x, p.y, A.S * 0.6)))] : [];
+    });
+    return out.length ? (cl) => out.flatMap((f) => f(cl)) : null;
+  }
+
+  // Labels drawn above the room's light (so night never dims them): each agent's nameplate in front of their desk.
+  labels(g, byDesk, deskCount) {
+    const S = g.S, out = [];
+    for (let i = 0; i < deskCount; i++) {
+      const a = byDesk[i];
+      if (!a) continue;
+      const pos = g.deskPos(i);
+      out.push(div().id(`plate-${i}`).absolute().left(Math.round(pos.x + D2.deskX * S - 4 * S)).top(Math.round(pos.y + 3))
+        .when(Boolean(a.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
+        .child(this.plate(a)));
+    }
+    return out;
+  }
+
+  // 🐢: the office's own "reduce motion" switch (kept in shared state, so it survives reloads and windows).
+  motionButton() {
+    const on = this.reducedMotion;
+    return U.leatherButton().id("motion-btn").when(on, (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => { setShared("stoneage.reducedMotion", !on); cx.notify(); })
+      .child(on ? `🐢 ${TX.motionOff}` : "🐢");
+  }
+
+  ircButton() {
+    const fresh = this.irc.length && Date.now() - (this.ircSeenAt ?? 0) > 0 && this.irc.length !== this.ircSeen;
+    return U.leatherButton().id("irc-btn")
+      .on_click((_e, cx) => {
+        this.ircSeen = this.irc.length;
+        setShared("stoneage.irc", { log: this.irc, nicks: this.nicklist ?? [] });
+        openOverlay({ mod: "stoneage-irc", kind: "window", key: "stoneage-irc", width: 560, height: 300 });
+        cx.notify();
+      })
+      .child("💬 #ofis")
+      .when(Boolean(fresh), (el) => el.child(div().size(6).rounded_full().bg("#e0302f")));
+  }
+
+  // The speech bubble for a character who just said something in #ofis, if any.
+  talkBubble(who, top, boxW) {
+    const s = this.saying[who];
+    if (!s || Date.now() > s.until) return null;
+    // Cut by code points, never inside an emoji (a lone surrogate half is invalid UTF-8 and breaks the render).
+    const chars = Array.from(s.text);
+    const text = chars.length > 34 ? `${chars.slice(0, 33).join("")}…` : s.text;
+    return this.bubble(top, T.PEOPLE[who]?.color ?? "#5b4a5e", boxW).child(text);
+  }
+
+  // Animals resting near `goal` get up and go elsewhere, so whoever needs that way in can pass.
+  nudgeAnimals(goal, cx) {
+    const g = this.g;
+    if (!g) return;
+    const S = g.S, near = (k) => { const a = this.at[k]; if (!a) return false; const p = this.posOf(a, Date.now()); return Math.abs(p.x - goal.x) < 45 * S && Math.abs(p.y - goal.y) < 22 * S; };
+    let moved = false;
+    if (near("cat") && this.cat.goal !== "sleep") { this.wanderCat(true); moved = true; }
+    for (const k of ["mammoth", "baby"]) if (near(k) && !(k === "mammoth" && this.mTask)) {
+      const sp = this.safeSpot(g);
+      if (sp) { this.critters[k] = { ...sp, since: Date.now() }; moved = true; }
+    }
+    if (moved) this.wakeAt("nudge", Date.now() + 40, cx);
+  }
+
+  // A random open-floor spot that is not in front of any furniture's way in (couch, desks, grill…).
+  // The little ones rest in the social corner (open floor round the couch and the jar), not between the desks,
+  // where the desks would hide them. `zone`: "social" (default) or "all" (agents + social).
+  safeSpot(g, zone = "social") {
+    const S = g.S, rects = this.floor?.rects ?? [];
+    const x0 = zone === "all" ? g.x0 : g.zones.xS + 6 * S, x1 = g.zones.xM - 8 * S;
+    for (let k = 0; k < 24; k++) {
+      const x = Math.round(x0 + Math.random() * (x1 - x0)), y = Math.round(g.midY + (Math.random() * 16 - 4) * S);
+      const clearWay = rects.every((r) => x < r.x0 - 4 * S || x > r.x1 + 4 * S || y < r.y0 - 4 * S || y > r.y1 + 18 * S);
+      // and not just behind something taller standing in front of it (the grill, the jar), where it would vanish
+      const inView = rects.every((r) => r.y1 <= y || r.y1 - y > 34 * S || x < r.x0 - 12 * S || x > r.x1 + 12 * S);
+      if (clearWay && inView) return { x, y };
+    }
+    return null;
+  }
+
+  // New spots for the toddler and the mammoth calf, out on the open floor in front of the furniture.
+  wanderCritters() {
+    const g = this.g;
+    if (!g) return false;
+    const S = g.S;
+    const span = Math.max(60, g.end - g.start - 40);
+    const pick = () => Math.round(g.start + 20 + Math.random() * span);
+    const b = this.critters.baby, m = this.critters.mammoth;
+    if (Math.random() < 0.6) { const sp = this.safeSpot(g); if (sp) this.critters.baby = { ...sp, since: Date.now() }; }
+    if (!this.mTask && Math.random() < 0.5) {
+      const nap = Math.random() < 0.35;
+      this.critters.mammoth = nap ? { x: g.couchX + A.w("couch-lavender") + 10 * S, y: g.base.couch + 6 * S, nap: true, since: Date.now() }
+        : { ...(this.safeSpot(g) ?? { x: pick(), y: g.floorY + 6 * S }), since: Date.now() };
+    }
+    return this.critters.baby !== b || this.critters.mammoth !== m;
+  }
+
+  // The mammoth calf's jobs. Fire: to the water jar, suck up a trunkful, to the grill, spray; again until the
+  // fire is out. Bored: water up, wait under the pterodactyl's flight line, spray at it; a hit sends the bird
+  // out through the window until tomorrow.
+  mammothTask(g, gr, now, cx) {
+    const S = g.S;
+    if (gr.stage === "fire" && this.mTask?.kind !== "fire") this.mTask = { kind: "fire", phase: "toJar" };
+    if (this.mTask?.kind === "fire" && gr.stage !== "fire") this.mTask = null;
+    this.jet = null;
+    const t = this.mTask;
+    const c0 = this.critters.mammoth;
+    if (!t) { if (c0.anim || c0.face) this.critters.mammoth = { x: c0.x, y: c0.y, since: c0.since }; return; }
+    const at = this.at.mammoth;
+    const arrived = (key) => at && at.spot === `mammoth-${key}` && now >= at.until && !at.waitUntil;
+    const go = (key, x, y, extra = {}) => { this.critters.mammoth = { x, y, since: key, ...extra }; };
+    const wake = (ms) => this.wakeAt("mammoth", now + Math.max(50, ms), cx);
+    const tip = (x, y, face) => ({ x: x + face * 13 * S, y: y - 27 * S });
+    const jar = { x: g.coolerX - 12 * S, y: g.base.cooler + 4 * S };
+    if (t.phase === "toJar") {
+      go("jar", jar.x, jar.y, { face: 1 });
+      if (arrived("jar")) { t.phase = "drink"; t.until = now + 3500; wake(3530); }
+    } else if (t.phase === "drink") {
+      go("jar", jar.x, jar.y, { face: 1, anim: "drink" });
+      if (now >= t.until) { t.water = t.kind === "fire" ? TRUNK : 1; t.phase = "toTarget"; this.say([{ who: "mammoth", text: "/me hortumunu suyla dolduruyor 💧", delay: 0 }], cx); }
+      else wake(t.until - now + 30);
+    }
+    if (t.kind === "fire" && (t.phase === "toTarget" || t.phase === "spray")) {
+      const fx = g.at.counter + A.w("counter") + 14 * S, fy = g.base.counter + 4 * S;
+      const target = { x: g.at.counter + A.w("counter") / 2, y: g.base.counter - A.h("counter") + 14 * S };
+      if (t.phase === "toTarget") {
+        go("fire", fx, fy, { face: -1 });
+        if (arrived("fire")) { t.phase = "spray"; t.until = now + 2600; wake(2630); }
+      } else {
+        go("fire", fx, fy, { face: -1, anim: "spray" });
+        this.jet = { from: tip(fx, fy, -1), to: target };
+        if (now >= t.until) {
+          const hp = (gr.hp ?? FIRE_HP) - t.water;
+          if (hp <= 0) {
+            this.setGrill({ stage: "out", since: now });
+            this.spill("puddle", g.at.counter + A.w("counter") / 2, Math.min(g.floorY + 4 * S, g.base.counter + 6 * S));
+            this.mTask = null;
+            this.say([{ who: "mammoth", text: "pfrrrt! 💦 söndü!", delay: 0 },
+              { who: this.present?.[0] ?? "sef", text: "aferin Tüylü! 👏", delay: 2500 }], cx);
+          } else {
+            this.setGrill({ ...gr, hp });
+            t.phase = "toJar";
+            this.say([{ who: "mammoth", text: "/me hâlâ yanıyor, daha su lazım! koşuyor", delay: 0 }], cx);
+          }
+          this.wakeAt("mammoth-after", Date.now() + 40, cx); // (no cx.notify() while rendering: Herdr refuses it)
+        } else wake(t.until - now + 30);
+      }
+    }
+    if (t.kind === "bird" && t.phase !== "toJar" && t.phase !== "drink") {
+      t.tx ??= Math.round(g.start + 60 + Math.random() * Math.max(60, g.end - g.start - 120));
+      const ty = g.floorY + 9 * S;
+      const bird = this.birdAt(now);
+      if (this.birdGoneToday() || this.birdFlee && t.phase !== "spray") { this.mTask = null; return; } // gone for today
+      // (between passes the bird is just off screen: keep waiting)
+      if (t.phase === "toTarget") {
+        go("aim", t.tx, ty, { face: 1 });
+        if (arrived("aim")) { t.phase = "aim"; t.until = now + 45000; }
+      }
+      if (t.phase === "aim") {
+        if (!bird && this.birdMode?.mode !== "fly") this.birdFly(now, cx); // curious: it comes out to look
+        const face = bird && bird.x < t.tx ? -1 : 1;
+        go("aim", t.tx, ty, { face });
+        if (bird && Math.abs(bird.x - t.tx) < 170) { t.phase = "spray"; t.until = now + 1600; t.face = face; }
+        else if (now > t.until + BIRD_PERIOD) { this.mTask = null; return; } // waited a whole pass and more
+        else wake(700);
+      }
+      if (t.phase === "spray") {
+        go("aim", t.tx, ty, { face: t.face, anim: "spray" });
+        const b = this.birdAt(now) ?? bird;
+        if (b) this.jet = { from: tip(t.tx, ty, t.face), to: b };
+        if (now >= t.until) {
+          const hit = b && Math.abs(b.x - t.tx) < 110 && Math.random() < 0.65;
+          if (hit) {
+            const win = [...(this.windowRects ?? [])].sort((p, q) => Math.abs(p.x + p.w / 2 - b.x) - Math.abs(q.x + q.w / 2 - b.x))[0];
+            this.birdFlee = { x: b.x, y: b.y, start: now, wx: win ? win.x + win.w / 2 : b.x + 120, wy: win ? win.y + win.h * 0.45 : 10 };
+            this.markBirdGone();
+            this.say([{ who: "mammoth", text: "pfrrrt 💦 VURDUM!", delay: 0 },
+              { who: this.present?.[0] ?? "kaya", text: "haha kuş sırılsıklam pencereden kaçtı! yarın gelir 😂", delay: 2200 }], cx);
+          } else this.say([{ who: "mammoth", text: "/me ıskaladı, burnunu kırıştırıyor 😤", delay: 0 }], cx);
+          this.mTask = null;
+          this.wakeAt("mammoth-after-bird", Date.now() + 40, cx); // (no cx.notify() while rendering: Herdr refuses it)
+        } else wake(Math.min(400, t.until - now + 30));
+      }
+    }
+  }
+
+  // The pterodactyl's flight along the wall: one pass every BIRD_PERIOD from far left (off screen) to the right.
+  // Its position is a function of the clock, so the calf can aim at it. Gone for the rest of the day once hit.
+  // Kept in Herdr's shared state (shared.json, survives reloads and restarts), with localStorage as a fallback.
+  birdGoneToday() {
+    const today = new Date().toDateString();
+    if (shared("stoneage.birdGone") === today) return true;
+    try { return localStorage.getItem("office.birdGone") === today; } catch { return false; }
+  }
+
+  markBirdGone() {
+    const today = new Date().toDateString();
+    setShared("stoneage.birdGone", today);
+    try { localStorage.setItem("office.birdGone", today); } catch {}
+  }
+
+  // The pterodactyl lives in its nest-cage on the wall above the social corner. It perches there (preening), and
+  // now and then — or when clicked, or when the calf starts aiming — flies one lap of the room: to the far left,
+  // across to the far right, back to the nest. One element per leg, drawn at the leg's start and then given its
+  // end with a single linear transition (a gpui `loop` would fly back and forth).
+  birdNest(g) {
+    const x = g.at.birdnest, y = g.base.birdnest;
+    if (x == null) return null;
+    return { x: x + A.w("w-birdnest") / 2, y: y - 9 * A.S, left: x, base: y };
+  }
+
+  birdFly(now, cx) {
+    const g = this.g, n = g && this.birdNest(g);
+    if (!n || this.birdFlee || this.birdGoneToday() || this.birdMode?.mode === "fly") return;
+    // A lap inside the room (never to the screen edges): out over the desks, back past the nest, home again.
+    const W = this.size.width, S = A.S, v = 0.24;
+    const left = g.zones.xA + 50, right = Math.min(W - 140, n.x + 300);
+    const pts = [{ x: n.x, y: n.y }, { x: left, y: n.y + 6 * S }, { x: right, y: n.y - 6 * S }, { x: n.x, y: n.y }];
+    const legs = [];
+    let t = now + 60;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], d = Math.hypot(b.x - a.x, b.y - a.y) / v;
+      legs.push({ x0: a.x, y0: a.y, x1: b.x, y1: b.y, t0: t, t1: t + d });
+      t += d;
+    }
+    this.birdMode = { mode: "fly", t0: now, legs };
+    this.wakeAt("bird-fly", now + 60, cx);
+  }
+
+  birdAt(now) {
+    if (this.birdFlee || this.birdGoneToday() || this.birdMode?.mode !== "fly") return null;
+    const leg = this.birdMode.legs.find((l) => now < l.t1);
+    if (!leg) return null;
+    const k = Math.min(1, Math.max(0, (now - leg.t0) / Math.max(1, leg.t1 - leg.t0)));
+    return { x: leg.x0 + (leg.x1 - leg.x0) * k, y: leg.y0 + (leg.y1 - leg.y0) * k };
+  }
+
+  birdEls(W, now, cx) {
+    const g = this.g, n = g && this.birdNest(g);
+    const S = A.S;
+    const nestEl = n && A.SIZE["w-birdnest"] ? [A.still("w-birdnest", n.left, n.base)] : [];
+    const y0 = n ? n.y : 14 + A.h("w-torch");
+    if (this.birdFlee) {
+      // Splashed: a startled moment, then it turns away from us and flies off through the nearest window,
+      // shrinking as it goes (into the distance) and fading out past the window.
+      const f = this.birdFlee, t = now - f.start, STARTLE = 450, AWAY = 1900;
+      if (t > STARTLE + AWAY + 150) { this.birdFlee = null; this.birdMode = { mode: "perch" }; return nestEl; }
+      if (!f.armed) {
+        f.armed = true;
+        const at = (ms) => Math.max(1, f.start + ms - now); // counted from the hit, not from this render
+        cx.timer.after(at(STARTLE), (cx) => cx.notify());
+        cx.timer.after(at(STARTLE + 90), (cx) => { f.go = true; cx.notify(); });
+        cx.timer.after(at(STARTLE + AWAY + 200), (cx) => cx.notify());
+      }
+      if (t < STARTLE || !A.ANIM["ptero-away"]) {
+        return [...nestEl, div().id(`ptero-startle-${f.start}`).absolute().left(f.x).top(f.y + 8).w(1).h(1)
+          .child(A.clip("ptero-fly", 0, 0)).loop("top", { from: f.y + 4, to: f.y + 12, period: 160 })];
+      }
+      const [aw, ah] = A.ANIM["ptero-away"], k = f.go ? 0.12 : 1;
+      const w = aw * S * k, h = ah * S * k, cx0 = f.go ? f.wx : f.x, cy0 = f.go ? f.wy : f.y;
+      return [...nestEl, image("mods/stoneage/assets/ptero-away.webp").id(`ptero-away-${f.start}`).absolute()
+        .left(cx0 - w / 2).top(cy0 - h / 2).w(w).h(h).opacity(f.go ? 0 : 1)
+        .transition("left", { duration: AWAY, easing: "ease-in" }).transition("top", { duration: AWAY, easing: "ease-in" })
+        .transition("width", { duration: AWAY, easing: "ease-in" }).transition("height", { duration: AWAY, easing: "ease-in" })
+        .transition("opacity", { duration: AWAY, easing: "ease-in" })];
+    }
+    if (this.birdGoneToday() || !n) return nestEl; // gone until tomorrow: an empty nest
+    const f = this.fxFor("bird");
+    const fly = this.birdMode?.mode === "fly" ? this.birdMode : null;
+    const leg = fly?.legs.find((l) => now < l.t1);
+    if (!leg) {
+      if (fly) this.birdMode = { mode: "perch" };
+      const [pw, ph] = A.ANIM["ptero-perch"] ?? [18, 16];
+      const bw = pw * S, bh = ph * S;
+      return [...nestEl, div().id("ptero-perch").absolute().left(n.x - bw / 2).top(n.y - bh).w(bw).h(bh)
+        .child(this.moveWrap(A.clip(A.ANIM["ptero-perch"] ? "ptero-perch" : "ptero-fly", bw / 2, bh), f, S))
+        .children([...this.fxEls(f, bw, bh, S), this.talkBubble("bird", -16, pw)].filter(Boolean))
+        .cursor_pointer().on_click((_e, cx) => { this.poke("bird", "bird", cx); this.birdFly(Date.now(), cx); })];
+    }
+    // One element for the whole lap (no pop between legs): drawn at the nest first, then sent to each leg's end
+    // in turn; at the end the perched bird takes over on the very same spot.
+    const li = fly.legs.indexOf(leg);
+    const moving = li > 0 || now >= leg.t0 + 40;
+    this.wakeAt(`bird-leg-${fly.t0}-${li}`, moving ? leg.t1 : leg.t0 + 45, cx);
+    const [cw, ch] = A.ANIM["ptero-fly"] ?? [30, 20], bw = cw * S, bh = ch * S;
+    const name = leg.x1 < leg.x0 && A.ANIM["ptero-fly-l"] ? "ptero-fly-l" : "ptero-fly";
+    const px = moving ? leg.x1 : leg.x0, py = moving ? leg.y1 : leg.y0;
+    const dur = Math.max(100, Math.round(leg.t1 - Math.max(now, leg.t0)));
+    return [...nestEl, div().id(`ptero-lap-${fly.t0}`).absolute().left(px - bw / 2).top(py - bh).w(bw).h(bh)
+      .transition("left", { duration: dur, easing: "linear" })
+      .transition("top", { duration: dur, easing: "linear" })
+      .child(this.moveWrap(A.clip(name, bw / 2, bh), f, S))
+      .children([...this.fxEls(f, bw, bh, S), this.talkBubble("bird", -16, cw)].filter(Boolean))
+      .cursor_pointer().on_click((_e, cx) => this.poke("bird", "bird", cx))];
+  }
+
+  // The water jet from the calf's trunk: droplets along an arc, with a splash where it lands.
+  waterJet() {
+    const j = this.jet;
+    if (!j) return [];
+    const S = A.S, { from: p0, to: p2 } = j;
+    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - 24 * S };
+    const els = [];
+    for (let i = 1; i <= 10; i++) {
+      const t = i / 11, u = 1 - t;
+      const x = u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y = u * u * p0.y + 2 * u * t * c.y + t * t * p2.y;
+      els.push(div().absolute().left(x - 1.5 * S).top(y - 1.5 * S).size(3 * S).rounded_full().bg("#7cc8ff")
+        .loop("opacity", { from: 0.25, to: 1, period: 420 + i * 30 }));
+    }
+    for (let k = 0; k < 4; k++)
+      els.push(div().absolute().left(p2.x + (k - 1.5) * 4 * S).top(p2.y).size(2 * S).rounded_full().bg("#b8e4ff")
+        .loop("top", { from: p2.y - 2 * S, to: p2.y + 8 * S, period: 500 + k * 90 }));
+    return els;
+  }
+
+  // Dino meets the toddler: a big lick, the toddler bursts into tears, mum (Çakıl) comes, scoops the toddler up
+  // and walks out with it. The toddler is gone for the rest of the day (shared state `stoneage.babyGone`);
+  // it comes back tomorrow, and the same happens again if Dino finds it. If Çakıl is one of the agents, she
+  // leaves her desk for it and is back through the door 90 s later; otherwise she comes in as a visitor.
+  babyHere() {
+    const sc = this.babyScene;
+    if (sc && (sc.phase === "carry" || sc.phase === "gone")) return false;
+    return shared("stoneage.babyGone") !== new Date().toDateString();
+  }
+
+  babySceneTick(g, here, place, now, cx) {
+    const S = g.S;
+    let sc = this.babyScene;
+    const wake = (ms) => this.wakeAt("baby", now + Math.max(50, ms), cx);
+    if (!sc) {
+      if (!this.babyHere() || !this.started) return;
+      const b = this.at.baby, c = this.at.cat;
+      if (!b || !c || c.hop || now < b.until || b.waitUntil) return; // baby sitting, dino on the floor
+      const bp = this.posOf(b, now), cp = this.posOf(c, now);
+      if (Math.abs(bp.x - cp.x) > 34 || Math.abs(bp.y - cp.y) > 14) return;
+      const dir = cp.x <= bp.x ? -1 : 1; // dino on this side of the toddler
+      const mom = here.find((a) => this.who[a.address] === "cakil");
+      sc = this.babyScene = { phase: "lick", start: now, bx: bp.x, by: bp.y, lx: bp.x + dir * 13 * S, ly: bp.y, lface: -dir,
+        momAddr: mom?.address ?? null };
+      this.say([{ who: "cat", text: "/me bebeği kocaman yalıyor 👅", delay: 0 }], cx);
+      wake(2600);
+    }
+    if (sc.momAddr && !here.some((a) => a.address === sc.momAddr)) {
+      if (sc.phase === "carry" || sc.phase === "gone") { this.babyScene = null; return; } // she left with the toddler
+      sc.momAddr = null; // her terminal closed: a visitor mother comes instead
+    }
+    const momKey = sc.momAddr ?? "mom";
+    const near = { x: sc.bx + 16 * S, y: sc.by };
+    if (sc.phase === "lick" && now - sc.start >= 2600) {
+      sc.phase = "cry"; sc.cryAt = now;
+      this.say([{ who: "baby", text: "UAAAAA 😭😭", delay: 0 },
+        { who: this.present?.find((k) => k !== "cakil") ?? "kaya", text: "Çakıl! bebek ağlıyor!", delay: 1600 },
+        { who: "cakil", text: "geldim geldim, ağlama yavrum 🤱", delay: 3200 }], cx);
+      this.wanderCat();
+    }
+    // No way through for a whole minute (crowded room): the scene ends quietly instead of crying forever.
+    if (sc.phase === "cry" && now - sc.cryAt > 60000) {
+      if (!sc.momAddr) delete this.at.mom;
+      this.babyScene = null; return;
+    }
+    if (sc.phase === "cry") {
+      // Mum walks over (an agent from wherever she is, a visitor from the door).
+      if (sc.momAddr) place[sc.momAddr] = { spot: "baby", x: near.x, y: near.y, face: -1 };
+      const m = this.at[momKey];
+      if (m && m.spot === "baby" && now >= m.until && !m.waitUntil && now - sc.cryAt > 1500) { sc.phase = "pickup"; sc.pickAt = now; wake(900); }
+      else wake(500);
+    }
+    if (sc.phase === "pickup") {
+      if (sc.momAddr) place[sc.momAddr] = { spot: "baby", x: near.x, y: near.y, face: -1 };
+      if (now - sc.pickAt >= 900) {
+        sc.phase = "carry";
+        setShared("stoneage.babyGone", new Date().toDateString());
+        delete this.at.baby;
+      }
+    }
+    if (sc.phase === "carry") {
+      if (sc.momAddr) place[sc.momAddr] = { spot: "door", x: g.door.x, y: g.door.y, face: -1 };
+      const m = this.at[momKey];
+      if (m && m.spot === "door" && now >= m.until && !m.waitUntil) {
+        sc.phase = "gone"; sc.goneAt = now;
+        if (!sc.momAddr) { delete this.at.mom; this.babyScene = null; return; }
+        delete this.at[sc.momAddr];
+        wake(90000);
+      }
+    }
+    if (sc.phase === "gone" && now - sc.goneAt >= 90000) this.babyScene = null; // she comes back in through the door
+  }
+
+  // The mother as a visitor (when Çakıl isn't one of the agents): in through the door, to the toddler, out with it.
+  visitorMom(g, now, cx) {
+    const sc = this.babyScene;
+    if (!sc || sc.momAddr || !["cry", "pickup", "carry"].includes(sc.phase)) return [];
+    const S = g.S;
+    const goal = sc.phase === "carry" ? { spot: "door", x: g.door.x, y: g.door.y } : { spot: "baby", x: sc.bx + 16 * S, y: sc.by };
+    const at = this.walk("mom", goal.spot, goal.x, goal.y, WALK_SPEED, cx, g.door);
+    const walking = now < at.until;
+    const face = walking ? at.face : -1;
+    const carrying = sc.phase === "carry" && A.ANIM["p-cakil-carry"];
+    const anim = carrying ? (face < 0 ? "carry-l" : "carry") : walking ? this.walkAnim("p-cakil-", at, face < 0 ? "-l" : "") : "stand";
+    return [{ y: at.cy + 0.1, el: this.walkerBox("mom", at).child(A.actor(A.SIZE["p-cakil"] ? "cakil" : A.CAST[0], anim))
+      .children([this.talkBubble("cakil", (A.BOX_H - A.HEAD) * A.S - 20)].filter(Boolean)) }];
+  }
+
+  // One of the little ones: walks the floor (around furniture and feet), then sits or naps.
+  critter(kind, g, cx) {
+    const S = g.S;
+    const c = this.critters[kind];
+    if (!A.ANIM[`${kind}-walk`]) return null;
+    if (c.x == null) { c.x = (kind === "baby" ? g.zones.xS - 30 * S : g.zones.xM - 20 * S); c.y = g.floorY + 6 * S; }
+    const speed = kind === "baby" ? 0.05 : 0.09;
+    const at = this.walk(kind, `${kind}-${c.since}`, c.x, c.y, speed, cx);
+    const walking = Date.now() < at.until;
+    if (!walking && c.face) at.face = c.face;
+    if (kind === "baby" && ["lick", "cry", "pickup"].includes(this.babyScene?.phase)) {
+      c.anim = this.babyScene.phase === "lick" ? null : "cry";
+    } else if (kind === "baby" && c.anim === "cry") c.anim = null;
+    const side = (at.face ?? 1) < 0 ? "-l" : "";
+    const doing = walking ? "walk" : c.anim && A.ANIM[`${kind}-${c.anim}`] ? c.anim : c.nap && A.ANIM[`${kind}-sleep`] ? "sleep" : "sit";
+    const vw = walking ? this.walkAnim(`${kind}-`, at, side) : null;
+    const name = vw && vw.startsWith("walkup") || vw && vw.startsWith("walkdown") ? `${kind}-${vw}` : `${kind}-${doing}${side}`;
+    const box = 40;
+    const el = div().id(`critter-${kind}`).absolute().left(at.x - (box / 2) * S).top(at.y - box * S).w(box * S).h(box * S)
+      .transition("left", { duration: at.dur, easing: "linear" })
+      .transition("top", { duration: at.dur, easing: "linear" })
+      .child(div().absolute().left((box / 2 - 9) * S).top((box - 2.5) * S).w(18 * S).h(4 * S).rounded_full().bg("#1a1008").opacity(0.28))
+      .child(this.moveWrap(A.clip(A.ANIM[name] ? name : `${kind}-${doing}`, (box / 2) * S, box * S), this.fxFor(kind), S))
+      .when(doing === "sleep", (el) => el.child(div().absolute().left((box / 2 + 8) * S).top(4 * S).text_size(9).font_bold()
+        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 900)))
+      .children([...this.fxEls(this.fxFor(kind), box * S, box * S, S), this.talkBubble(kind, 4 * S, box)].filter(Boolean))
+      .cursor_pointer().on_click((_e, cx) => this.poke(kind, kind, cx));
+    return { y: at.cy + 0.05, el };
+  }
+
+  // The reduced-motion flag is only on while this office builds its elements (other mods may share the runtime).
+  render(cx) {
+    try { return this.renderOffice(cx); } finally { U.MOTION.reduced = false; }
+  }
+
+  renderOffice(cx) {
+    this.cxNow = cx;
+    const { width: W, height: H } = this.size;
+    const list = agents();
+    // Agents on other machines are working from home: they're on the video call, not in a chair.
+    const now = Date.now();
+    // Orca workers come in as coworkers while they work: a desk, a character, typing; read-only.
+    const visitors = this.orcaFakes();
+    const here = [...list.filter((a) => !remote(a.address)), ...visitors];
+    const all = terminals();
+    setAgentOrder(list.map((a) => a.address));
+
+    // Whole sprite pixels where the strip allows: 2px each by default, 3px when it's tall.
+    // Whole-number sprite scale only (S = 1 or 2 screen px per sprite px): sprite files are 4 px per sprite px, so
+    // on a 2x display S=2 is exactly 1:1 and S=1 exactly 2:1 — never the soft, uneven 1.5x / 3x resampling.
+    A.setScale(H < 210 ? 2 : 4);
+    const deskCount = Math.max(MIN_DESKS, here.length, ...Object.values(this.desk).map((i) => i + 1));
+    this.deskCount = deskCount;
+    this.blockedCount = list.filter((a) => a.status === "blocked").length;
+    const g = (this.g = this.geometry(W, H, deskCount));
+    this.floor = this.buildFloor(g, W, H, here, all, deskCount);
+    const geoKey = `${W}x${H}x${deskCount}`;
+    if (this.geoKey && this.geoKey !== geoKey) for (const o of Object.values(this.at)) if (now < o.until) o.gx = NaN;
+    this.geoKey = geoKey;
+    // The strip itself was resized: every spot moved (rows, zones, furniture), so nobody keeps an old screen
+    // position (a calf left floating on the wall). Everyone reappears at their place in the new room this frame,
+    // without walking in from the door; animals pick new resting spots.
+    const sizeKey = `${W}x${H}`;
+    if (this.sizeKey && this.sizeKey !== sizeKey) {
+      for (const k of Object.keys(this.at)) if (!k.startsWith("leave:")) delete this.at[k];
+      this.critters = { baby: { since: 0 }, mammoth: { since: 0 } };
+      this.cat = { goal: "sit", desk: null, since: Date.now() };
+      this.started = false;
+    }
+    this.sizeKey = sizeKey;
+    this.seat(here, g.door, cx);
+    this.cast([...list, ...visitors]);
+    this.track(list, now, cx);
+    // Who is in #ofis now (for the banter and the nick list), and anyone who just walked in.
+    this.present = list.map((a) => this.who[a.address]).filter(Boolean);
+    this.idleWho = list.filter((a) => a.status === "idle").map((a) => this.who[a.address]).filter(Boolean);
+    this.nicklist = [...new Set(this.present)].map((k) => `${T.PEOPLE[k]?.mode ?? ""}${T.PEOPLE[k]?.nick ?? k}`);
+    for (const addr of this.joined ?? []) if (this.started && this.who[addr]) this.say([{ ...T.joinLine(this.who[addr]), delay: 0 }], cx);
+    this.joined = [];
+    const S = g.S;
+    D.setSceneWidth(W);
+    // Window chases: one pass per CHASE_PERIOD (75 s), each drawn once then sent one way (see decor.js setChase).
+    const chaseN = Math.floor(now / 75000);
+    if (this.chase?.n !== chaseN) {
+      this.chase = { n: chaseN, t1: now + 60, moving: false };
+      cx.timer.after(60, (cx) => { if (this.chase?.n === chaseN) this.chase.moving = true; cx.notify(); });
+      cx.timer.after((chaseN + 1) * 75000 - now + 30, (cx) => cx.notify());
+    }
+    D.setChase(this.chase);
+    const byDesk = {};
+    for (const a of here) byDesk[this.desk[a.address]] = a;
+    const tabs = {};
+    for (const s of spaces()) for (const t of s.tabs ?? []) tabs[t.id] = t;
+    const branches = {};
+    for (const p of panes()) branches[p.pane] = p.branch;
+
+    // The feast: everyone eats from the roast on the hearth at once; when only bones are left the courier
+    // walks in with a fresh lamb, puts it on the spit and walks out again.
+    const party = this.party;
+    const pizzaHere = Boolean(party);
+    const counter = { x: g.zoneX - 10 * S, y: g.base.counter };
+    this.hereNow = here;
+    let gr = this.grillNow(now, cx);
+    // At the feast everyone tears a bite off every EAT_TIME / 3 (only cooked meat).
+    if (party && gr.stage === "cooked") {
+      if (now - gr.lastBite >= EAT_TIME / 3) { this.bite(now); gr = this.grillNow(now, cx); }
+      this.wakeAt("bite", gr.lastBite + EAT_TIME / 3, cx);
+    }
+    // Burnt (put out) or bare bones: the courier brings a fresh raw leg.
+    if ((gr.stage === "bones" || gr.stage === "out") && !this.courierRun) this.courierRun = { start: now };
+    const roast = this.grillSprite(gr);
+    this.mammothTask(g, gr, now, cx);
+    this.birdNow = this.birdEls(W, now, cx);
+
+    // Where everyone goes. Long idlers take the couch while there's room; the rest
+    // gather around the cooler (or the pizza), alternating sides, further out each pair.
+    const idle = here.filter((a) => a.status === "idle").sort((a, b) => this.idleSince[a.address] - this.idleSince[b.address]);
+    const nappers = pizzaHere ? [] : idle.filter((a) => now - this.idleSince[a.address] > NAP_AFTER).slice(0, COUCH_SEATS);
+    const chatters = idle.filter((a) => !nappers.includes(a));
+    const place = {};
+    // two places on the couch (3/4 view): on its seat cushion, whose front edge is ~20 sprite px above the couch's
+    // feet, between the log armrests (34 % and 68 % of its width)
+    nappers.forEach((a, k) => { place[a.address] = { spot: "couch", x: g.couchX + A.w("couch-lavender") * (k ? 0.68 : 0.34), y: g.base.couch - 7 * S, face: 1 }; }); // walk goal inside the couch footprint; drawn COUCH_LIFT higher
+    // A ring around the jar (chat) or behind the grill (feast): spots on an ellipse, spread in depth, everyone
+    // facing the middle; the nav rules still keep them apart.
+    const ringC = pizzaHere ? { x: g.zoneX + A.w("counter") / 2, y: g.base.counter, front: false }
+      : { x: g.coolerX + A.w("cooler") / 2, y: g.base.cooler, front: true };
+    const nC = Math.max(4, chatters.length);
+    chatters.forEach((a, k) => {
+      // a full, roomy ring (front and back of the jar, or round the grill): evenly spaced, starting front-left;
+      // whoever stands behind is partly behind the jar, as in 2.5D
+      const ang = Math.PI * 0.75 + (2 * Math.PI * k) / nC;
+      const x = ringC.x + Math.cos(ang) * 60 * S;
+      const y = ringC.y + Math.sin(ang) * 16 * S;
+      place[a.address] = { spot: pizzaHere ? "pizza" : "cooler", x, y, face: x < ringC.x ? 1 : -1 };
+    });
+    // Someone hungry at the grill for a bite (they must still be idle; the bite counts once they've eaten).
+    const sn = this.snack;
+    if (sn) {
+      const a = here.find((x) => x.address === sn.addr && x.status === "idle");
+      if (!a || gr.stage !== "cooked") this.snack = null;
+      else {
+        const sat = this.at[sn.addr];
+        if (sat?.spot === "pizza" && now >= sat.until && !sat.waitUntil && now >= sn.until) { this.bite(now); this.snack = null; }
+        else {
+          place[sn.addr] = { spot: "pizza", x: g.zoneX - 12 * S, y: g.base.counter, face: 1 };
+          this.wakeAt("snack", Math.max(sn.until, now + 1000), cx);
+        }
+      }
+    }
+    // A finished Orca worker takes its tablet to the chief's desk, waits a moment, then leaves.
+    for (const [id, v] of Object.entries(this.orcaVisitors ?? {})) {
+      if (v.phase !== "deliver") continue;
+      const addr = `orca:${id}`, d = g.deskPos(this.tabletDesk());
+      place[addr] = { spot: "deliver", x: g.deskRect(this.tabletDesk()).left + 12 * S, y: d.y + 9 * S, face: -1 };
+      const at = this.at[addr];
+      if (at?.spot === "deliver" && now >= at.until && !at.waitUntil) {
+        v.arrivedAt ??= now;
+        if (now - v.arrivedAt >= 2500) {
+          delete this.orcaVisitors[id];
+          this.orcaTablets = [...(this.orcaTablets ?? []).filter((t) => t > now), now + 15 * 60 * 1000];
+          this.wakeAt("deliver-done", Date.now() + 40, cx); // (no cx.notify() while rendering: Herdr refuses it)
+        } else this.wakeAt(`deliver-${id}`, v.arrivedAt + 2500, cx);
+      }
+    }
+    // At a desk you're in the chair beside it.
+    for (const a of here) {
+      const d = g.deskPos(this.desk[a.address]);
+      place[a.address] ??= { spot: "desk", x: g.seat(this.desk[a.address]).x, y: d.y, face: 1 };
+    }
+    this.babySceneTick(g, here, place, now, cx);
+    this.away = here.filter((a) => place[a.address].spot !== "desk").map((a) => this.desk[a.address]);
+    if (this.cat.goal === "sleep" && !this.away.includes(this.cat.desk)) this.wanderCat();
+
+    const alarmed = here.filter((a) => a.status === "blocked" && now - (this.blockedSince[a.address] ?? now) > ALARM_AFTER);
+    const outside = this.babyScene?.phase === "gone" && this.babyScene.momAddr;
+    const people = here.filter((a) => a.address !== outside).map((a) => {
+      const p = place[a.address];
+      const start = this.started ? g.door : null;
+      const at = this.walk(a.address, p.spot, p.x, p.y, WALK_SPEED, cx, start);
+      const seated = at.spot === "desk" && now >= at.until && !at.waitUntil;
+      // On the couch they sit ON it: drawn over the couch (whose front edge is the floor line), not behind it.
+      const onCouch = at.spot === "couch" && now >= at.until && !at.waitUntil;
+      return {
+        y: seated ? g.deskPos(this.desk[a.address]).y - 0.1 : onCouch ? g.base.couch + 0.2 : at.cy + 0.1, back: g.deskPos(this.desk[a.address]).back, seated, desk: this.desk[a.address],
+        sitting: seated && sits(a.status),
+        el: this.person(a, at, g, p.face, tabs[a.tab], alarmed.includes(a)),
+      };
+    });
+    const sitting = new Set(people.filter((p) => p.sitting).map((p) => p.desk));
+    const desks = Array.from({ length: deskCount }, (_, i) => {
+      const pos = g.deskPos(i);
+      const a = byDesk[i];
+      return { y: pos.y, chair: this.chair(i, pos, sitting.has(i)), el: this.deskAt(i, pos, g, a, a && tabs[a.tab], a && branches[a.pane], sitting.has(i)) };
+    });
+    U.MOTION.reduced = this.reducedMotion = shared("stoneage.reducedMotion") === true;
+    const hour = this.now.getHours();
+    // Light follows the clock minute by minute (dawn, day, golden hour, dusk, night): see light.js.
+    const L = dayLight(new Date(2000, 0, 1, hour, this.now.getMinutes()));
+    const dark = L.dark;
+    const when = season(this.now);
+    // Depth: everything standing on the floor is drawn back to front by where its feet are, so whoever walks
+    // behind a desk or the couch is hidden by it and whoever walks in front covers it. At a desk: chair, the
+    // person sitting on it, then the desk.
+    const floor = [
+      ...desks.flatMap((d) => [{ y: d.y - 0.3, el: d.chair }, { y: d.y, el: d.el }]),
+      ...people.map((p) => ({ y: p.y, el: p.el })),
+      ...this.lounge(g, pizzaHere, when, roast),
+      ...(this.courierRun ? this.courier(counter, g, now, cx) : []),
+      ...(this.delivery ? this.tabletRun(g, now, cx) : []),
+      ...here.flatMap((a) => this.interns(a, descendants(all, a.address), g).map((el) => ({ y: g.deskPos(this.desk[a.address]).y + 3 * S, el }))),
+      ...this.graduates(g, now, cx),
+      ...this.leavers(g, now, cx),
+      this.kitty(g, cx),
+      ...["baby", "mammoth"].filter((k) => k !== "baby" || this.babyHere()).map((k) => this.critter(k, g, cx)).filter(Boolean),
+      ...this.visitorMom(g, now, cx),
+      ...[this.tortoise(g, now, cx)].filter(Boolean),
+    ].sort((a, b) => a.y - b.y);
+
+    const hovered = here.find((a) => a.address === this.hovered);
+    this.started = true;
+
+    return div().id("office").size_full().relative().overflow_hidden().bg("#6e5a4a")
+      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .children([
+        ...this.room(W, H, g, L.sky, list, all, now, when),
+        ...this.groundShadows(g),
+        ...floor.filter((o) => !o.ui).map((o) => o.el),
+        ...this.waterJet(),
+        ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchPts ?? [],
+          windows: this.windowRects ?? [], fires: this.fireLights(g) }),
+        ...(dark ? this.night(W, H, g, byDesk, deskCount, when) : []),
+        ...floor.filter((o) => o.ui).map((o) => o.el),
+        ...this.labels(g, byDesk, deskCount),
+        ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
+        ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
+        ...(list.length ? [] : [this.sign(W, g)]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton()]),
+      ]);
+  }
+
+  room(W, H, g, s, list, all, now, when) {
+    const { P, S, wallBottom, zoneX } = g;
+    const rail = wallBottom - 9 * P;
+    // Cave: sandstone wall and packed-earth floor from two seamless tiles; where they meet, a darker rock lip
+    // with a soft shadow instead of a skirting board.
+    const T = 64 * S; // tile size on screen
+    const tile = (name, top, bottom) => {
+      const out = [];
+      for (let y = top; y < bottom; y += T)
+        for (let x = 0; x < W; x += T)
+          out.push(image(`mods/stoneage/assets/${name}.png`).absolute().left(x).top(y).w(T).h(T));
+      return out;
+    };
+    const els = [
+      ...tile("bg-wall", 0, wallBottom),
+      ...tile("bg-floor", wallBottom, H),
+      // broad, faint patches of warmer / darker rock so the wall is not one even texture (fixed places)
+      ...[0.07, 0.29, 0.52, 0.71, 0.9].map((k, i) => div().absolute().left(Math.round(W * k - 90 * S)).top(Math.round(wallBottom * (i % 2 ? 0.15 : 0.35)))
+        .w(180 * S).h(Math.round(wallBottom * 0.55)).rounded_full().bg(i % 2 ? "#3a2618" : "#c47a3a").opacity(0.06)),
+      // the rock ledge where wall meets floor: a lit top edge (light from the upper left), its face, its shadow
+      div().absolute().left(0).top(wallBottom - 5 * S).w(W).h(1 * S).bg("#d8b88e").opacity(0.35),
+      div().absolute().left(0).top(wallBottom - 4 * S).w(W).h(4 * S).bg("#5a4330").opacity(0.6),
+      div().absolute().left(0).top(wallBottom).w(W).h(3 * S).bg("#2e2216").opacity(0.4),
+      div().absolute().left(0).top(0).w(W).h(10 * S).bg("#1f160d").opacity(0.18), // ceiling shade
+      // Depth on the floor: darker towards the back wall, lit towards the front edge.
+      ...Array.from({ length: 8 }, (_, k) => {
+        const band = (H - wallBottom) / 8;
+        return div().absolute().left(0).top(wallBottom + k * band).w(W).h(band + 1).bg("#1a1008").opacity(0.3 * (1 - k / 8) ** 1.6);
+      }),
+      div().absolute().left(0).top(H - 6 * S).w(W).h(6 * S).bg("#fff2d8").opacity(0.06),
+    ];
+
+    // Along the wall. Over the room: windows and pictures, with the incident sign,
+    // Employee of the Month and the remote call in the first odd spots, and plants hanging
+    // between. Either side of the room, where the strip is wide: furniture and more windows.
+    const winH = Math.max(36, Math.min(96, rail - 44));
+    this.windowRects = [];
+    const weather = this.weather ?? (when === "winter" ? "snow" : null);
+    const turns = new Map(all.map((t) => [t.address, t.turn ?? 0]));
+    const star = [...list].sort((a, b) => (turns.get(b.address) ?? 0) - (turns.get(a.address) ?? 0))[0];
+    const remotes = list.filter((a) => remote(a.address)).map((a) => ({
+      address: a.address, pane: a.pane, who: this.who[a.address], machine: a.address.split("/")[0],
+      name: a.space_name, status: a.status, title: a.title || a.tab_name || a.space_name,
+    }));
+    const blockedNow = list.some((a) => a.status === "blocked");
+    const specials = [
+      (x) => D.incidentSign(x + 12, 4, winH, Math.floor((now - this.incident) / DAY), blockedNow),
+      (x) => { this.portraitAt = x; return D.portrait(x + 18, 10, winH + 6, star && (turns.get(star.address) ?? 0) > 0
+        ? { who: this.who[star.address], name: star.space_name } : null); },
+      ...(remotes.length ? [(x) => D.videoWall(x + 4, 12, winH + 4, remotes)] : []),
+    ];
+    const clockX = zoneX - A.w("clock-cat") - 16;
+    // (a nest beside the portrait sits in the portrait's own slot gap; only a free-standing nest reserves wall)
+    const nestBusy = g.at.birdnest != null && !g.nestByPortrait ? [[g.at.birdnest - 14, g.at.birdnest + A.w("w-birdnest") + 14]] : [];
+    const busy = [...nestBusy, [g.doorX - 14, g.doorX + A.w("door") + (g.at.umbrellas == null ? 14 : A.w("umbrellas") + 6 * S + 14)], [clockX - 14, zoneX + 164 + (A.SIZE["w-tally"] ? A.w("w-tally") + 10 : 0)]];
+    const furniture = [...WALL_FURNITURE];
+    const base = g.wallBase + 2 * S;
+    let pictures = 0, windows = 0;
+    this.shownSlices = this.nextSlices ?? []; this.nextSlices = []; // last render's windows (positions are stable)
+    for (let x = 16, k = 0, side = 0; x < W - 40;) {
+      const hit = busy.find(([a, b]) => x + 120 > a && x < b);
+      if (hit) { x = hit[1]; continue; }
+      const outside = x + 120 < g.start - 8 || x > g.end + 8;
+      if (outside) {
+        // furniture, window, furniture, window…
+        const name = side++ % 2 === 0 ? furniture[0] : null;
+        if (name && (x + A.w(name) < g.start - 8 || x > g.end + 8) && x + A.w(name) < W - 8) {
+          els.push(D.against(furniture.shift(), x, base));
+          x += A.w(name) + 16;
+        } else if (x + 120 < W - 8) {
+          this.windowRects.push({ x, y: 18, w: 120, h: winH });
+          els.push(D.windowPane(x, 18, 120, winH, s, weather, this.sliceAt(x, W), this.windowLife(this.sliceAt(x, W), s, 120, winH)));
+          x += 136;
+        } else break;
+        continue;
+      }
+      if (x + 120 > W - 8) break;
+      if (k % 2 === 1 && specials.length) els.push(specials.shift()(x));
+      else if (k % 5 === 4) {
+        const pic = PICTURES[pictures++ % PICTURES.length];
+        els.push(D.picture(x + 60 - A.w(pic[0]) / 2, 22, pic));
+      } else { this.windowRects.push({ x, y: 18, w: 120, h: winH }); els.push(D.windowPane(x, 18, 120, winH, s, weather, this.sliceAt(x, W), this.windowLife(this.sliceAt(x, W), s, 120, winH))); }
+      const gap = x + 170;
+      if (!busy.some(([a, b]) => gap + 30 > a && gap - 30 < b) && gap + 30 < g.end)
+        // (wall torches now hang between the desks, see sconces())
+      k++;
+      // Past the room's right edge the wall packs tight again.
+      x = x + 220 > g.end - 60 ? Math.max(x + 136, g.end + 12) : x + 220;
+    }
+    els.push(...this.windowLight(g, H, s));
+    els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0)));
+    if (g.at.umbrellas != null) els.push(D.against("umbrellas", g.at.umbrellas, base));
+    els.push(D.clock(clockX, 6, this.now));
+    const count = (st) => list.filter((a) => a.status === st).length;
+    const napping = list.filter((a) => this.at[a.address]?.spot === "couch").length;
+    const interns = list.reduce((n, a) => n + descendants(all, a.address).length, 0);
+    if (A.SIZE["w-tally"]) els.push(this.tallyStone(zoneX + 160, 18));
+    els.push(D.whiteboard(zoneX, 14, [
+      ["#4a90e0", `ÇALIŞAN   ${count("working")}`],
+      ["#4faa68", `BİTEN     ${count("done")}`],
+      ["#e86a6a", `BEKLEYEN  ${count("blocked")}`],
+      ["#9a93a8", `MOLADA    ${count("idle") - napping}`],
+      ["#8b78d6", `UYUYAN    ${napping}`, napping > 0],
+      ["#e08a4f", `STAJYER   ${interns}`, interns > 0],
+      ["#e8604f", "ŞÖLEN!!", Boolean(this.party)],
+      ["#3fb5a4", `ORCA İŞÇİ ${this.orcaBusy ?? 0}`, (this.orcaBusy ?? 0) > 0],
+    ]));
+    els.push(...this.sconces(g));
+    // A pterodactyl glides past the cave openings every so often.
+    els.push(...(this.birdNow ?? []));
+    // A robot vacuum doing laps along the baseboard.
+    // (the old lapping roomba is gone: the cleaning tortoise only comes out when something was spilled)
+    // (no ceiling garland: owner asked for a clean ceiling, 2026-12-10)
+    if (when === "newyear") els.push(D.banner(W, rail - 30, "HAPPY NEW YEAR", "#a98be8"));
+    if (when === "valentine") els.push(D.banner(W, rail - 30, "♥  HAPPY VALENTINE'S  ♥", "#f08fa8"));
+    return els;
+  }
+
+  // The machine corner: TULPAR's raptor runs its wheel while the GPU works, TENGRI's kiln roars,
+  // TAMGA's owl carves during the nightly backup. Offline machines go grey.
+  machines(g) {
+    const p = this.pulse;
+    const S = g.S;
+    const tm = readPulse(p);
+    const info = (m, st) => {
+      if (st.level === "unknown") return TX.unknown;
+      if (st.level === "offline") return TX.offline;
+      if (m === "m-tamga") return TX.backup[st.level] ?? TX.unknown;
+      const g1 = st.gpu == null ? TX.gpuUnknown : TX.gpu(st.gpu);
+      const m1 = st.models == null ? TX.modelsUnknown : TX.models(st.models);
+      return st.level === "warning" ? `${TX.level.warning} ${TX.vram(Math.round(st.vram * 100))}` : `${g1} · ${m1}`;
+    };
+    const state = Object.fromEntries(MACHINES.map((m) => {
+      const st = tm[m];
+      const known = !["unknown", "offline"].includes(st.level);
+      return [m, { ...st, up: st.level !== "offline", known, busy: ["active", "high", "warning", "running", "failed"].includes(st.level), info: info(m, st) }];
+    }));
+    return MACHINES.flatMap((m) => {
+      const x = g.at[m], f = g.base[m];
+      if (x == null) return [];
+      const st = state[m];
+      let name = `${m}-${st.busy ? "busy" : "idle"}`;
+      if (m === "m-tulpar") name = this.tulparMood(st, name);
+      if (m === "m-tamga") name = this.tamgaMood(st, name);
+      if (m === "m-tengri") name = this.tengriMood(st, name);
+      const label = m.slice(2).toUpperCase();
+      const k = g.mScale ?? 1, mw = A.w(name) * k, mh = A.h(name) * k;
+      const back = f < g.floorY - 4 * S; // back-row machines: label above, so the front one never hides it
+      return [
+        // offline: greyed out; unknown (probe silent or unreadable): half-faded, caption says so
+        { y: f, el: A.still(name, x, f, S * k).when(!st.up, (el) => el.opacity(0.35)).when(st.up && !st.known, (el) => el.opacity(0.6)) },
+        // a stone tablet above it (name / reading in its state colour), drawn in the label layer above the light
+        { ui: true, y: f + 0.01, el: div().absolute().left(x - 6 * S).top(back ? f - mh - 15 * S : f + 1 * S).w(mw + 12 * S).flex().justify_center()
+          .child(U.tablet(label, S >= 2 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0)) },
+      ];
+    });
+  }
+
+  // TULPAR's raptor: sprints flat out above 80 % GPU; when the work stops it first has a water break (one minute),
+  // then curls up to sleep.
+  tulparMood(st, name) {
+    const now = Date.now();
+    if (st.busy) { this.tulparBusyAt = now; }
+    if (["high", "warning"].includes(st.level) && A.SIZE["m-tulpar-max"]) return "m-tulpar-max";
+    if (st.level === "idle" && this.tulparBusyAt && now - this.tulparBusyAt < 60000 && A.SIZE["m-tulpar-drink"]) return "m-tulpar-drink";
+    return name;
+  }
+
+  // TENGRI's kiln: two loaded models → a second chimney and two smoke plumes; high load (GPU >= 80 % or VRAM >= 90 %)
+  // → overloaded, sparks burst from the mouth.
+  tengriMood(st, name) {
+    if (["high", "warning"].includes(st.level) && A.SIZE["m-tengri-overload"]) return "m-tengri-overload";
+    if (st.level === "active" && (st.models ?? 0) >= 2 && A.SIZE["m-tengri-double"]) return "m-tengri-double";
+    return name;
+  }
+
+  // TAMGA's keeper: holds up a "!" sign while backup-status reports WARN/UNREACHABLE; carves tablets during the
+  // nightly backup; in the morning check window (08:00–08:15) a proud thumbs-up when all is well; else dozes.
+  tamgaMood(st, name) {
+    if (st.level === "failed" && A.SIZE["m-tamga-alarm"]) return "m-tamga-alarm";
+    const d = new Date(), hm = d.getHours() * 60 + d.getMinutes();
+    if (st.level === "ok" && hm >= 8 * 60 && hm < 8 * 60 + 15 && A.SIZE["m-tamga-ok"]) return "m-tamga-ok";
+    return name;
+  }
+
+  // The kitchen and the couch corner, the plants, and whatever the season brought.
+  // Wall torches between the desks (and one before the first / after the last), all at the same height, centred
+  // in the gap between one desk and the next chair, each throwing a warm up-light onto the rock above its flame.
+  // Fires that light the room: the grill's embers (a blaze when the meat burns) and TENGRI's kiln mouth (by load).
+  fireLights(g) {
+    const S = g.S, out = [];
+    if (g.at.counter != null) {
+      const w = A.w("counter"), h = A.h("counter"), stage = this.grill?.stage;
+      out.push({ x: g.at.counter + w / 2, y: g.base.counter - h * 0.55, floor: g.base.counter + 2 * S, r: 24 * S, k: stage === "fire" ? 2 : 0.9 });
+    }
+    const kx = g.at["m-tengri"];
+    if (kx != null) {
+      const st = readPulse(this.pulse)["m-tengri"].level;
+      const k = { offline: 0, unknown: 0.5, idle: 0.7, active: 1.1, high: 1.6, warning: 1.8 }[st] ?? 0.7;
+      const ks = g.mScale ?? 1, w = A.w("m-tengri-idle") * ks, h = A.h("m-tengri-idle") * ks;
+      if (k > 0) out.push({ x: kx + w * 0.42, y: g.base["m-tengri"] - h * 0.22, floor: g.base["m-tengri"] + 3 * S, r: 18 * S, k });
+    }
+    return out;
+  }
+
+  sconces(g) {
+    const S = g.S;
+    const n = Math.max(this.deskCount ?? MIN_DESKS, MIN_DESKS);
+    const tw = A.w("w-torch"), th = A.h("w-torch");
+    const base = g.wallBottom - 14 * S; // bottom of the bracket, same for every torch
+    const xs = [];
+    for (let i = 0; i <= n; i += 2) xs.push(g.zones.xA + i * g.slot);
+    // (their light, and its flicker, is drawn by light.js over the room, from these flame points)
+    this.torchPts = xs.map((cx) => ({ x: cx, y: base - th * 0.85 }));
+    return xs.map((cx) => A.still("w-torch", cx - tw / 2, base));
+  }
+
+
+  // The daily tally stone: one notch per finished job, kept in localStorage; at local midnight today's count moves to
+  // "dün" (yesterday) and the slab is wiped. `bump` adds a notch and remembers when, for the dust puff.
+  tally(bumpAt) {
+    const day = new Date().toDateString();
+    let t;
+    try { t = JSON.parse(localStorage.getItem("office.tally") ?? "null"); } catch { t = null; }
+    if (!t || typeof t !== "object") t = { day, n: 0, y: null };
+    if (t.day !== day) t = { day, n: 0, y: t.n };
+    if (bumpAt) { t.n += 1; this.tallyAt = bumpAt; }
+    try { localStorage.setItem("office.tally", JSON.stringify(t)); } catch {}
+    return t;
+  }
+
+  tallyStone(x, y) {
+    const S = A.S;
+    const t = this.tally(null);
+    const w = A.w("w-tally"), h = A.h("w-tally");
+    const face = { x: w * 0.14, y: h * 0.46, w: w * 0.72, h: h * 0.36 };
+    const marks = [];
+    const n = Math.min(t.n, 40); // room for eight groups
+    const groupW = 7 * S, rowH = face.h / 2;
+    for (let i = 0; i < n; i++) {
+      const g = Math.floor(i / 5), k = i % 5;
+      const gx = face.x + (g % 4) * (groupW + 2 * S), gy = face.y + Math.floor(g / 4) * rowH;
+      if (k < 4) marks.push(div().absolute().left(gx + k * 1.6 * S).top(gy + S).w(Math.max(1, S * 0.6)).h(rowH - 2 * S).bg("#3b3833"));
+      else marks.push(div().absolute().left(gx - S * 0.5).top(gy + rowH / 2 - S * 0.4).w(groupW).h(Math.max(1, S * 0.6)).bg("#3b3833"));
+    }
+    const fresh = this.tallyAt && Date.now() - this.tallyAt < 2500;
+    return div().absolute().left(x).top(y).w(w).h(h)
+      .child(A.still("w-tally", 0, h))
+      .children(marks)
+      .when(fresh, (el) => el.children([0, 1, 2].map((k) => div().absolute().left(face.x + face.w / 2 + (k - 1) * 3 * S)
+        .size(2 * S).rounded_full().bg("#d8d2c6").top(face.y + face.h / 2 + k * 2 * S).loop("opacity", { from: 0, to: 0.9, period: 700 + k * 120 }))))
+      .when(t.y != null, (el) => el.child(div().absolute().left(0).top(h - 1).w(w).flex().justify_center().text_size(9).font_bold()
+        .text_color("#e8dfcf").child(`dün: ${t.y}`)));
+  }
+
+  // The grill's state now (raw → cooked → eaten down to bones, or left alone → charred → fire → put out),
+  // kept in localStorage so a reload doesn't reset it. Schedules a redraw at the next change.
+  grillNow(now, cx) {
+    let gr = this.grill;
+    if (!gr) {
+      try { gr = JSON.parse(localStorage.getItem("office.grill") ?? "null"); } catch { gr = null; }
+      if (!gr || typeof gr !== "object" || !gr.stage) gr = { stage: "cooked", since: now, bites: 0, lastBite: now };
+    }
+    const was = gr.stage;
+    for (;;) {
+      if (gr.stage === "raw" && now - gr.since >= COOK_TIME) { const t = gr.since + COOK_TIME; gr = { stage: "cooked", since: t, bites: 0, lastBite: t }; continue; }
+      if (gr.stage === "cooked" && gr.bites >= 3) { gr = { ...gr, stage: "bones" }; continue; }
+      if (gr.stage === "cooked" && !this.party && now - gr.lastBite >= STALE_TIME) { gr = { stage: "charred", since: gr.lastBite + STALE_TIME }; continue; }
+      if (gr.stage === "charred" && now - gr.since >= CHAR_TIME) { gr = { stage: "fire", since: gr.since + CHAR_TIME, hp: FIRE_HP }; continue; }
+      break;
+    }
+    const next = gr.stage === "raw" ? gr.since + COOK_TIME : gr.stage === "cooked" ? gr.lastBite + STALE_TIME
+      : gr.stage === "charred" ? gr.since + CHAR_TIME : null;
+    if (next && this.grillArmed !== next) { this.grillArmed = next; cx.timer.after(Math.max(50, next - now + 30), (cx) => cx.notify()); }
+    this.setGrill(gr);
+    if (was !== gr.stage && this.started) {
+      if (gr.stage === "fire") this.say([{ who: this.present?.[0] ?? "kaya", text: "YANGIN!! mangal yanıyor 🔥🔥", delay: 0 },
+        { who: "mammoth", text: "/me hortumunu kaldırıp su testisine koşuyor 💦", delay: 1500 }], cx);
+      if (gr.stage === "cooked") this.say([{ who: this.present?.includes("kaya") ? "kaya" : (this.present?.[0] ?? "kaya"), text: "et pişti! 🍖", delay: 0 }], cx);
+      if (gr.stage === "charred") this.say([{ who: this.present?.includes("cakil") ? "cakil" : (this.present?.[0] ?? "cakil"), text: "bir yanık kokusu mu var...?", delay: 0 }], cx);
+    }
+    return gr;
+  }
+
+  setGrill(gr) {
+    this.grill = gr;
+    try { localStorage.setItem("office.grill", JSON.stringify(gr)); } catch {}
+  }
+
+  // A bite off the roast (only once it is cooked).
+  bite(now) {
+    const gr = this.grill;
+    if (gr?.stage !== "cooked") return;
+    this.setGrill({ ...gr, bites: gr.bites + 1, lastBite: now });
+    // Eating is messy: crumbs and a bone or two land in front of the grill.
+    const g = this.g;
+    if (g) {
+      const S = g.S, n = 1 + Math.floor(Math.random() * 2);
+      for (let i = 0; i < n; i++)
+        this.spill(Math.random() < 0.35 ? "bone" : "crumbs",
+          g.zoneX - 14 * S + Math.random() * (A.w("counter") + 28 * S), Math.min(g.floorY + 6 * S, g.base.counter + (3 + Math.random() * 6) * S));
+    }
+  }
+
+  // Something on the floor for the tortoise to sweep up: crumbs, a bone, a puddle.
+  spill(kind, x, y) {
+    this.mess = [...(this.mess ?? []), { id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`, kind, x, y, seed: Math.random() }].slice(-24);
+  }
+
+  // The mess, drawn flat on the floor (under everyone): pixel-art decals (crumbs, scraps, a gnawed bone, a puddle),
+  // a variant picked per spill; simple shapes only if a sprite is missing.
+  messEls() {
+    const S = A.S;
+    return (this.mess ?? []).map((m) => {
+      const pool = m.kind === "puddle" ? ["m-puddle"] : m.kind === "bone" ? ["m-bone"] : ["m-crumbs-a", "m-crumbs-b", "m-scraps"];
+      const name = pool[Math.floor(m.seed * pool.length) % pool.length];
+      if (A.SIZE[name]) {
+        const flip = m.seed > 0.5 && A.SIZE[`${name}-l`] ? `${name}-l` : name;
+        return A.still(flip, m.x - A.w(name) / 2, m.y + A.h(name) / 2);
+      }
+      if (m.kind === "puddle")
+        return div().absolute().left(m.x - 12 * S).top(m.y - 3 * S).w(24 * S).h(6 * S).rounded_full().bg("#7cc8ff").opacity(0.55);
+      return div().absolute().left(m.x - 5 * S).top(m.y - 1.5 * S).w(10 * S).h(3 * S).rounded(S).bg("#c9934e");
+    });
+  }
+
+  // The cleaning tortoise: waits in the bottom-left corner; when anything is spilled it walks over
+  // (shortest free path, like everyone), sweeps it up, takes the next nearest mess, then goes home.
+  tortoise(g, now, cx) {
+    const S = g.S;
+    if (!A.ANIM["tortoise-walk"]) return null;
+    // Its spot: the free bottom-left corner of the floor (front edge, far left), out of everyone's way.
+    const dock = g.at.tortoisehome != null
+      ? { x: g.at.tortoisehome + A.w("t-tortoisehome") * 0.5, y: g.base.tortoisehome + 4 * S } // right in front of its hut's door
+      : { x: 18 * S, y: (this.floor?.bottom ?? this.size.height - 2 * S) - 3 * S };
+    const c = (this.cleaner ??= { target: null, sweepUntil: 0 });
+    const mess = this.mess ?? [];
+    if (c.target && !mess.some((m) => m.id === c.target)) { c.target = null; c.sweepUntil = 0; }
+    const pos = this.at.tortoise ? this.posOf(this.at.tortoise, now) : dock;
+    if (!c.target && mess.length)
+      c.target = [...mess].sort((a, b) => Math.hypot(a.x - pos.x, a.y - pos.y) - Math.hypot(b.x - pos.x, b.y - pos.y))[0].id;
+    const m = mess.find((x) => x.id === c.target);
+    const at = m ? this.walk("tortoise", `mess-${m.id}`, m.x, m.y, 0.05, cx) : this.walk("tortoise", "dock", dock.x, dock.y, 0.05, cx);
+    const walking = now < at.until || at.waitUntil;
+    let doing = walking ? "walk" : "idle";
+    if (m && !walking) {
+      if (!c.sweepUntil) { c.sweepUntil = now + 2600; cx.timer.after(2630, (cx) => cx.notify()); }
+      if (now >= c.sweepUntil) {
+        this.mess = mess.filter((x) => x.id !== m.id);
+        c.target = null; c.sweepUntil = 0;
+        cx.timer.after(30, (cx) => cx.notify());
+      }
+      doing = "sweep";
+    }
+    const side = (at.face ?? 1) < 0 ? "-l" : "";
+    if (!walking && now < (this.tortoiseShow ?? 0)) { doing = "sweep"; this.wakeAt("tortoise-show", this.tortoiseShow, cx); }
+    const tv = doing === "walk" ? this.walkAnim("tortoise-", at, side) : null;
+    const name = doing === "idle" ? `tortoise-walk${side}` : tv && !tv.startsWith("walk-") && tv !== "walk" ? `tortoise-${tv}` : `tortoise-${doing}${side}`;
+    const box = 30;
+    const el = div().id("tortoise").absolute().left(at.x - (box / 2) * S).top(at.y - box * S).w(box * S).h(box * S)
+      .transition("left", { duration: at.dur, easing: "linear" }).transition("top", { duration: at.dur, easing: "linear" })
+      .child(div().absolute().left((box / 2 - 9) * S).top((box - 2.5) * S).w(18 * S).h(4 * S).rounded_full().bg("#1a1008").opacity(0.28))
+      .child(this.moveWrap(doing === "idle" && A.SIZE["t-tortoise"] ? A.still("t-tortoise", (box / 2) * S - A.w("t-tortoise") / 2, box * S)
+        : A.clip(A.ANIM[name] ? name : "tortoise-walk", (box / 2) * S, box * S), this.fxFor("tortoise"), S))
+      .children([...this.fxEls(this.fxFor("tortoise"), box * S, box * S, S), this.talkBubble("tortoise", 2 * S, box)].filter(Boolean))
+      .cursor_pointer().on_click((_e, cx) => this.poke("tortoise", "tortoise", cx))
+      .when(doing === "idle", (el) => el.child(div().absolute().left((box / 2 + 6) * S).top(4 * S).text_size(9).font_bold()
+        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 1100)));
+    return { y: at.cy + 0.05, el };
+  }
+
+  grillSprite(gr) {
+    const name = gr.stage === "raw" ? "counter-raw" : gr.stage === "cooked" ? ROAST[Math.min(3, gr.bites)]
+      : gr.stage === "bones" ? "counter-bones" : gr.stage === "fire" ? "counter-fire" : "counter-charred";
+    return A.SIZE[name] ? name : "counter";
+  }
+
+  lounge(g, pizzaHere, when, roast = "counter") {
+    const { S, at, base } = g;
+    const gy = base.counter;
+    const items = [
+      { y: gy, el: A.still(roast, at.counter, gy) },
+      { y: gy + 0.01, el: div().id("grill-hit").absolute().left(at.counter).top(gy - A.h(roast)).w(A.w(roast)).h(A.h(roast))
+        .children([...this.fxEls(this.fxFor("grill"), A.w(roast), A.h(roast), S), this.talkBubble("grill", -14, A.w(roast) / S)].filter(Boolean))
+        .cursor_pointer().on_click((_e, cx) => this.poke("grill", "grill", cx)) },
+      // Smoke signal: while an agent waits for the owner, red-orange puffs rise from the grill in threes
+      // (slow for one or two waiting agents, fast for three or more).
+      ...(this.blockedCount > 0 ? [{ y: gy + 0.02, el: A.still(this.blockedCount >= 3 ? "smoke-signal-fast" : "smoke-signal-slow",
+        at.counter + A.w(roast) / 2 - A.w("smoke-signal-slow") / 2, gy - A.h(roast) + 8 * S) }] : []),
+      { y: base.cooler, el: A.still("cooler", at.cooler, base.cooler) },
+      { y: base.couch, el: A.still("couch-lavender", at.couch, base.couch) },
+      ...(at.dinonest == null || !A.SIZE["t-dinonest"] ? [] : [{ y: base.dinonest - 3 * S, el: A.still("t-dinonest", at.dinonest, base.dinonest) }]),
+      ...(at.tree == null ? [] : [{ y: base.tree, el: A.still("cattree", at.tree, base.tree) },
+        { y: base.tree + 5 * S, el: A.still("t-catbowl", at.tree - 6 * S, base.tree + 5 * S) }]),
+      // the tall potted trees: drawn centred on their pot (footprint), fronds spreading above
+      ...(at.plantL == null ? [] : [{ y: base.plantL, el: A.still("fig", at.plantL + A.w("fig") * 0.225 - A.w("fig") / 2, base.plantL) }]),
+      ...(at.plantS == null || !A.SIZE["palm"] ? [] : [{ y: base.plantS, el: A.still("palm", at.plantS + A.w("palm") * 0.2 - A.w("palm") / 2, base.plantS) }]),
+      ...(at.tortoisehome == null ? [] : [{ y: base.tortoisehome - 4 * S, el: A.still("t-tortoisehome", at.tortoisehome, base.tortoisehome) }]),
+      ...this.machines(g),
+    ];
+    if (when === "halloween") items.push(...[[at.counter - 14 * S, gy + 4 * S], [at.couch - 16 * S, base.couch + 4 * S]]
+      .map(([x, y]) => ({ y, el: A.still("pumpkin", x, y) })));
+    return items;
+  }
+
+
+  // Flat on the floor, under everything that stands: the rug and a soft contact shadow under every footprint.
+  groundShadows(g) {
+    const S = g.S;
+    const els = [A.still("rug", g.coolerX + A.w("cooler") / 2 - A.w("rug") / 2, g.base.cooler + 8 * S), ...this.messEls()];
+    for (const p of this.floor?.props ?? [])
+      els.push(...U.contactShadow(p.x - 2 * S, p.base, p.w + 4 * S, S));
+    return els;
+  }
+
+  sign(W, g) {
+    return U.parchment().absolute().left(W / 2 - 150).top(g.wallBottom - 34).w(300).h(22).justify_center()
+      .text_color(U.COLOR.ink).child(TX.nobodyIn);
+  }
+
+  // The chair at a desk.
+  // Stone-age people bring their own stool when they sit down to type, so the chair steps aside.
+  chair(i, pos, sitting) {
+    const seat = A.SIZE["t-seat"] ? "t-seat" : "t-stool";
+    if (sitting || !A.SIZE[seat]) return div();
+    // centred where the seat is in the seated sprites (2.5 px left of the sitter's anchor)
+    const sx = pos.x + (D2.seat - 2.5) * A.S;
+    return A.still(seat, sx - A.w(seat) / 2, pos.y);
+  }
+
+
+  // A desk with its monitor, the bell and a toy on top of it, a keyboard and a mug, the
+  // branch on a sticky note, and the nameplate of whoever sits there. When they're sitting,
+  // the chair's armrest is drawn again here, over them.
+  // A side-profile desk: the slab with its keyboard and monitor (screen facing the stool), the status on the screen,
+  // the bot tablets, confetti when done and the nameplate in front. Clicking the desk focuses that agent's pane.
+  deskAt(i, pos, g, a, tab, branch, sitting) {
+    const S = g.S;
+    const st = a?.status;
+    const away = Boolean(a) && this.at[a.address]?.spot !== "desk";
+    const done = st === "done" && !away;
+    const name = A.SIZE["desk-ang-a"] ? (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b") : i % 2 === 0 ? "desk-side-a" : "desk-side-b";
+    const dh = (A.SIZE[name]?.[1] ?? D2.h);
+    const dx = D2.deskX * S, boxH = D2.h * S + 30 * S;
+    const floor = boxH - 6 * S; // the desk's feet inside this box
+    const surf = floor - D2.surface * S;
+    const tablets = i === this.tabletDesk() && A.SIZE["t-tablet"]
+      ? Math.min(4, (readPulse(this.pulse).botPRs ?? 0) + (this.orcaTablets ?? []).filter((t) => t > Date.now()).length) : 0;
+    return div().id(`desk-${i}`).absolute().left(pos.x).top(pos.y - floor).w(D2.unit * S).h(boxH + 18)
+      .when(Boolean(a?.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
+      .children([
+        A.still(A.SIZE[name] ? name : A.deskOf(i), dx, floor),
+        this.screen2(away ? "idle" : st, away, dx, floor, dh),
+        ...Array.from({ length: tablets }, (_, k) => A.still("t-tablet", dx + 10 * S, surf + 4 * S - k * 2.5 * S)),
+        ...(done ? [this.ding(dx + 20 * S, floor - dh * S - 10 * S), ...this.confetti(a.address, floor)] : []),
+      ]);
+  }
+
+  // The status on the side desk's monitor (screen rect D2.screen, from the desk's top-left).
+  screen2(st, screensaver, dx, floor, dh = D2.h) {
+    const S = A.S;
+    const [sx, sy, sw, sh] = D2.screen;
+    const el = div().absolute().left(dx + sx * S).top(floor - dh * S + sy * S).w(sw * S).h(sh * S).overflow_hidden().rounded(S);
+    if (st === "working") return el.children(CODE.map((c, k) =>
+      div().absolute().left(S * (k % 2 === 0 ? 1 : 2)).top(S * (1 + 2.6 * k)).h(S * 1.2).rounded(S).bg(c)
+        .loop("width", { from: 1.5 * S, to: S * (10 - (k % 2) * 3), period: 700 + k * 260, easing: "linear" })));
+    if (st === "blocked") return el.bg("#5a2233").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#ff8a8a")
+      .child("!").loop("opacity", { from: 0.4, to: 1, period: 700 });
+    if (st === "done") return el.bg("#1f4a36").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#8af0a8").child("✓");
+    return el.when(screensaver, (e) => e.child(div().absolute().top(S * 5).size(S * 2).rounded_full().bg("#7fb8f0")
+      .loop("left", { from: S, to: S * 9, period: 5000 })));
+  }
+
+
+  // What's on the monitor at (mx, surf): its foot's left edge and the desk surface.
+  screen(st, screensaver, mx, surf) {
+    const S = A.S;
+    const [sx, sy, sw, sh] = A.DESK.screen;
+    const el = div().absolute().left(mx + sx * S).top(surf - sy * S).w(sw * S).h(sh * S).overflow_hidden();
+    if (st === "working") return el.children(CODE.map((c, k) =>
+      div().absolute().left(S * (k % 2 === 0 ? 2 : 4)).top(S * (1.5 + 3 * k)).h(S * 1.5).rounded(S).bg(c)
+        .loop("width", { from: 2 * S, to: S * (17 - (k % 2) * 4), period: 700 + k * 260, easing: "linear" })));
+    if (st === "blocked") return el.bg("#5a2233").flex().items_center().justify_center().text_size(7 * S).font_bold().text_color("#ff8a8a")
+      .child("!").loop("opacity", { from: 0.4, to: 1, period: 700 });
+    if (st === "done") return el.bg("#1f4a36").flex().items_center().justify_center().text_size(6.5 * S).font_bold().text_color("#8af0a8").child("✓");
+    return el.when(screensaver, (e) => e.child(div().absolute().top(S * 6).size(S * 2).rounded_full().bg("#7fb8f0")
+      .loop("left", { from: S * 2, to: S * 19, period: 5000 })));
+  }
+
+  sticky(branch, left, top) {
+    const S = A.S;
+    return div().absolute().left(left).top(top).w(24 * S).h(8 * S).px(2).bg("#fff3a8").rounded(2)
+      .border_1().border_color("#ecd36a").flex().items_center().overflow_hidden()
+      .text_size(7).text_color("#6b5a1e").child(div().truncate().child(branch));
+  }
+
+  ding(left, top) {
+    return div().absolute().left(left).top(top).text_size(10).font_bold().text_color("#d99a1e")
+      .child("ding!").loop("opacity", { from: 0, to: 1, period: 640 });
+  }
+
+  // Paper falling over the desk, for as long as the news is unread.
+  confetti(seed, floor) {
+    const S = A.S;
+    let h = 0;
+    for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return Array.from({ length: 16 }, (_, k) => {
+      const r = ((h >>> (k % 24)) ^ Math.imul(k + 1, 2654435761)) >>> 0;
+      const x = (10 + (r % 70)) * S;
+      // Fluttering in place at scattered heights (a vertical loop would make the paper fly back up).
+      const y = floor - (8 + ((r >>> 7) % 66)) * S;
+      return div().absolute().left(x).top(y).w(2 * S).h(k % 3 === 0 ? 4 * S : 2 * S).rounded(S / 2).bg(CONFETTI[k % CONFETTI.length])
+        .loop("left", { from: x - 4, to: x + 4, period: 500 + ((r >>> 5) % 400) })
+        .loop("top", { from: y - 2 * S, to: y + 2 * S, period: 900 + ((r >>> 3) % 600) })
+        .loop("opacity", { from: 0.5, to: 1, period: 700 + ((r >>> 9) % 500) });
+    });
+  }
+
+  spaceTile(id) {
+    const icon = (shared("space.icons") ?? {})[id];
+    const c = (shared("space.colors") ?? {})[id] ?? "ansi6";
+    const fill = c.startsWith("#") ? c : MARK[c] ?? "#22a99a";
+    return div().size(12).flex_none().rounded(3).bg(fill).flex().items_center().justify_center().text_size(8).text_color("#ffffff")
+      .when(Boolean(icon?.svg), (el) => el.child(svg(icon.svg).size(8)))
+      .when(Boolean(icon?.text), (el) => el.child(icon.text));
+  }
+
+  plate(a) {
+    const focused = a.focused;
+    return U.plank(focused).max_w((A.SLOT - 8) * A.P)
+      .child(div().size(6).flex_none().rounded_full().bg(U.STATUS[a.status] ?? U.STATUS.idle))
+      .child(this.spaceTile(a.space))
+      .when(remote(a.address), (el) => el.child(div().flex_none().text_size(9).child("🎧")))
+      .child(div().truncate().child(a.space_name + (a.tab_name ? ` · ${a.tab_name}` : "")));
+  }
+
+  // One intern in its box: an animal in a necktie, with whatever it's wearing or holding.
+  intern(name, face, extra = []) {
+    const S = A.S;
+    const key = face < 0 ? `${name}-l` : name;
+    return [A.still(key, (INTERN_W * S - A.w(name)) / 2, INTERN_H * S), ...extra];
+  }
+
+  // Sub-agents: small animals on stools in front of their parent's desk, laptops out.
+  interns(a, kids, g) {
+    if (!kids.length) return [];
+    const S = g.S;
+    const pos = g.deskPos(this.desk[a.address]);
+    const x0 = pos.x + D2.deskX * S;
+    const seat = (INTERN_H - 9) * S; // sitting on the stool
+    const shown = kids.slice(0, 3);
+    const els = shown.map((k, i) => {
+      const name = A.internOf(k.address);
+      const x = x0 + i * 13 * S;
+      this.kids[k.address] = { x, y: pos.y, name };
+      const busy = k.status === "working";
+      const stuck = k.status === "blocked" || k.status === "error";
+      const top = seat - A.h(name);
+      return div().id(`intern-${k.address}`).absolute().left(x).top(pos.y + 3 * S - INTERN_H * S).w(INTERN_W * S).h(INTERN_H * S)
+        .cursor_pointer().on_click(() => run("terminal.peek", { terminal: k.address }))
+        .children([
+          A.still("t-stool", (INTERN_W * S - A.w("t-stool")) / 2, INTERN_H * S),
+          A.still(`${name}-l`, (INTERN_W * S - A.w(name)) / 2, seat)
+            .when(busy, (el) => el.loop("top", { from: top, to: top - 1.5, period: 260 + i * 40 })),
+          ...(busy ? [A.still("t-laptop", -2 * S, seat + S)] : []),
+          ...(stuck ? [this.bubble(top - 18, "#e05252", INTERN_W).child("!").loop("opacity", { from: 0.5, to: 1, period: 700 })] : []),
+        ]);
+    });
+    if (kids.length > shown.length)
+      els.push(div().absolute().left(x0 + 3 * 13 * S + 6 * S).top(pos.y - 14 * g.P).px(4).rounded(6).bg("#5b4a5e99")
+        .text_size(10).text_color("#fffaf0").child(`+${kids.length - shown.length}`));
+    return els;
+  }
+
+  // Interns that finished: a bow in a graduation cap where they sat, then a hop out the door.
+  graduates(g, now, cx) {
+    const S = g.S;
+    const live = new Set(terminals().filter((t) => t.state === "live").map((t) => t.address));
+    for (const [k, info] of Object.entries(this.kids)) {
+      if (live.has(k)) continue;
+      delete this.kids[k];
+      if (!this.started) continue;
+      this.grads[k] = { ...info, start: now };
+      cx.timer.after(GRAD_BOW + 20, (cx) => cx.notify());
+    }
+    return Object.entries(this.grads).flatMap(([k, gr]) => {
+      const box = (x, y) => div().id(`grad-${k}`).absolute().left(x).top(y - INTERN_H * S).w(INTERN_W * S).h(INTERN_H * S);
+      const cap = A.still("t-gradcap", (INTERN_W * S - A.w("t-gradcap")) / 2, INTERN_H * S - A.h(gr.name) + 5 * S);
+      if (now < gr.start + GRAD_BOW) {
+        return [{ y: gr.y + 3 * S, el: box(gr.x, gr.y + 3 * S)
+          .child(div().absolute().size_full().children(this.intern(gr.name, -1, [cap])).loop("top", { from: 0, to: 2 * S, period: 900 }))
+          .child(this.bubble(INTERN_H * S - A.h(gr.name) - 26, "#5b4a5e", INTERN_W).child("🎓 thx!")) }];
+      }
+      const at = this.walk(`grad:${k}`, "door", g.door.x - (INTERN_W / 2) * S, g.door.y, WALK_SPEED, cx, { x: gr.x, y: gr.y });
+      if (now >= at.until && at.until > 0 && !at.waitUntil) { delete this.grads[k]; delete this.at[`grad:${k}`]; return []; }
+      return [{ y: at.cy + 0.1, el: box(at.x, at.y)
+        .transition("left", { duration: at.dur, easing: "linear" }).transition("top", { duration: at.dur, easing: "linear" })
+        .child(div().absolute().size_full().children(this.intern(gr.name, at.face ?? -1, [cap]))
+          .loop("top", { from: 0, to: -3 * S, period: 240 })) }];
+    });
+  }
+
+  // Which walk to show on the current leg: sideways (left/right), or away from us / toward us when the leg runs
+  // mostly in depth and the character has those views. `prefix` is the animation name prefix ("p-kaya-", "cat-").
+  walkAnim(prefix, at, side) {
+    const dx = (at.x ?? 0) - (at.fromX ?? at.x ?? 0), dy = (at.y ?? 0) - (at.fromY ?? at.y ?? 0);
+    if (Math.abs(dy) > Math.abs(dx) * 0.6 && Math.abs(dy) > 2) {
+      const v = dy < 0 ? "walkup" : "walkdown";
+      if (A.ANIM[`${prefix}${v}`]) return v;
+    }
+    return `walk${side}`;
+  }
+
+  // A person-sized box with its feet at (x, y), for anyone who walks.
+  // Legs of a path are walked at an even pace; a soft shadow under the feet keeps them on the floor.
+  walkerBox(id, at, shadow = true) {
+    const S = A.S;
+    if (at.hiddenUntil && Date.now() < at.hiddenUntil) this.wakeAt(`show-${id}`, at.hiddenUntil, this.cxNow);
+    return div().id(id).absolute().opacity(at.hiddenUntil && Date.now() < at.hiddenUntil ? 0 : 1).left(at.x - (A.BOX_W / 2) * S).top(at.y - A.BOX_H * S).w(A.BOX_W * S).h(A.BOX_H * S)
+      .transition("left", { duration: at.dur, easing: "linear" })
+      .transition("top", { duration: at.dur, easing: "linear" })
+      .when(shadow, (el) => el.children(U.contactShadow((A.BOX_W / 2 - 10) * S, A.BOX_H * S, 20 * S, S)));
+  }
+
+  // Something carried in front of the chest, on the side they're facing.
+  carried(name, face) {
+    const S = A.S;
+    const mid = (A.BOX_W / 2) * S;
+    return A.still(name, face > 0 ? mid + 3 * S : mid - 3 * S - A.w(name), (A.BOX_H - 10) * S);
+  }
+
+  // Closed agents carrying their box out.
+  leavers(g, now, cx) {
+    return Object.entries(this.leaving).flatMap(([k, who]) => {
+      const key = `leave:${k}`;
+      this.leftAt ??= {};
+      this.leftAt[k] ??= now;
+      // Walked every frame, so a walker that had to wait (busy doorway) tries again; given up after 90 s.
+      const at0 = this.at[key];
+      const at = at0 ? this.walk(key, "door", g.door.x, g.door.y, WALK_SPEED, cx) : null;
+      if (!at || (now >= at.until && !at.waitUntil) || now - this.leftAt[k] > 90000) {
+        delete this.leaving[k]; delete this.at[key]; delete this.leftAt[k]; return [];
+      }
+      const face = at.face ?? -1;
+      return [{ y: at.cy + 0.1, el: this.walkerBox(`leave-${k}`, at).children([A.actor(who, this.walkAnim(`p-${who}-`, at, face < 0 ? "-l" : "")), ...(k.startsWith("orca:") ? [] : [this.carried("t-plantbox", face)])]) }];
+    });
+  }
+
+  // The desk where bot tablets land: the chief's (Claude) desk if present, else the first desk.
+  tabletDesk() {
+    const sef = Object.keys(this.who).find((addr) => this.who[addr] === "sef" && this.desk[addr] != null);
+    return sef ? this.desk[sef] : 0;
+  }
+
+  // Courier trip with a sealed tablet: door → chief's desk → door.
+  tabletRun(g, now, cx) {
+    const S = g.S;
+    const d = g.deskPos(this.tabletDesk());
+    const goal = { x: g.deskRect(this.tabletDesk()).left + 22 * S, y: d.y + 9 * S }; // in front of the desk
+    const stay = 2000, run = this.delivery;
+    const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
+    const at = this.walk("courier-tablet", leaving ? "door" : "desk", (leaving ? g.door : goal).x, (leaving ? g.door : goal).y, WALK_SPEED, cx, g.door);
+    if (!leaving && run.arrivedAt == null && at.spot === "desk" && now >= at.until && !at.waitUntil) {
+      run.arrivedAt = now;
+      this.wakeAt("tablet-leave", now + stay, cx);
+    }
+    if (leaving && at.spot === "door" && now >= at.until && !at.waitUntil) {
+      delete this.at["courier-tablet"];
+      if ((this.deliveryQueue ?? 0) > 0) { this.deliveryQueue -= 1; this.delivery = { start: now }; this.wakeAt("tablet-next", now + 1500, cx); }
+      else this.delivery = null;
+      return [];
+    }
+    const walking = now < at.until;
+    const face = walking ? at.face : 1;
+    const anim = walking ? (!leaving && A.ANIM[`p-${COURIER}-tablet`] ? (face < 0 ? "tablet-l" : "tablet") : this.walkAnim(`p-${COURIER}-`, at, face < 0 ? "-l" : "")) : "stand";
+    return [{ y: at.cy + 0.1, el: this.walkerBox("courier-tablet", at)
+      .child(A.actor(A.SIZE[`p-${COURIER}`] ? COURIER : A.CAST[0], anim))
+      .when(!walking, (el) => el.child(this.bubble((A.BOX_H - A.HEAD) * A.S - 20, "#5b4a5e").child(leaving ? "imza bekliyor ✍️" : "bot tableti! 📜"))) }];
+  }
+
+  // The courier: walks in dragging a fresh raw leg, swaps it onto the grill (burnt meat or bones go in the
+  // basket), and walks out again.
+  courier(counter, g, now, cx) {
+    const run = this.courierRun, stay = PLACE_TIME;
+    // Clocks start only once he is really standing at the grill (a detour or a wait never cuts the visit short).
+    const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
+    const goal = leaving ? g.door : counter;
+    const at = this.walk("courier", leaving ? "door" : "counter", goal.x, goal.y, WALK_SPEED, cx, g.door);
+    if (!leaving && run.arrivedAt == null && at.spot === "counter" && now >= at.until && !at.waitUntil) {
+      run.arrivedAt = now;
+      this.wakeAt("courier-swap", now + stay / 2, cx);
+      this.wakeAt("courier-leave", now + stay, cx);
+    }
+    // The swap happens while he stands at the grill.
+    if (run.arrivedAt != null && !run.placed && now >= run.arrivedAt + stay / 2) {
+      run.placed = true;
+      this.setGrill({ stage: "raw", since: now });
+      this.say([{ who: "courier", text: "taze et geldi! çiğ, pişmesini bekleyin 🥩", delay: 0 }], cx);
+    }
+    if (leaving && at.spot === "door" && now >= at.until && !at.waitUntil) { this.courierRun = null; delete this.at.courier; return []; }
+    const walking = now < at.until;
+    const face = walking ? at.face : 1;
+    return [{ y: at.cy + 0.1, el: this.walkerBox("courier", at).cursor_pointer().on_click((_e, cx) => this.poke("courier", "courier", cx))
+      .child(A.actor(A.SIZE[`p-${COURIER}`] ? COURIER : A.CAST[0],
+        walking ? (!leaving && A.ANIM[`p-${COURIER}-drag`] ? (face < 0 ? "drag-l" : "drag")
+          : !leaving && A.ANIM[`p-${COURIER}-carry`] ? (face < 0 ? "carry-l" : "carry") : this.walkAnim(`p-${COURIER}-`, at, face < 0 ? "-l" : "")) : "stand"))
+      .when(!walking, (el) => el.child(this.bubble((A.BOX_H - A.HEAD) * A.S - 20, "#e8604f").child(leaving ? "afiyet! 🍖" : "taze et! 🥩"))) }];
+  }
+
+  person(a, at, g, placeFace, tab, alarmed) {
+    const S = g.S;
+    const who = this.who[a.address];
+    const napping = at.spot === "couch";
+    const walking = Date.now() < at.until;
+    const face = walking ? at.face ?? 1 : placeFace;
+    const st = a.status;
+    const side = face < 0 ? "-l" : "";
+    const chatting = at.spot === "cooler" || at.spot === "pizza";
+    const eating = at.spot === "pizza" && this.grill?.stage === "cooked" && A.ANIM[`p-${who}-eat`];
+    const carryingBaby = walking && this.babyScene?.momAddr === a.address && this.babyScene.phase === "carry" && A.ANIM[`p-${who}-carry`];
+    const pf = !walking ? this.fxFor(`p:${a.address}`) : null;
+    let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}` : napping ? "nap"
+      : st === "done" ? "cheer" : st === "blocked" ? "help" : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? "typeside" : "type") : "help";
+    if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${["cheer", "help"].includes(pf.anim) ? "" : side}`])
+      doing = ["cheer", "help"].includes(pf.anim) ? pf.anim : `${pf.anim}${side}`;
+    // Typing is a seated pose: up on the chair's seat, feet dangling.
+    // On the couch (3/4 view) they sit up on its seat cushion, COUCH_LIFT above the walk spot by its front.
+    const COUCH_LIFT = 13;
+    const lift = doing === "type" ? A.CHAIR.rise * S : napping && !walking ? COUCH_LIFT * S : 0;
+    let body = A.actor(who, doing);
+    if (lift) body = div().absolute().left(0).top(-lift).size_full().child(body);
+    if (alarmed && !walking) body = div().absolute().size_full().child(body).loop("top", { from: 0, to: -2 * S, period: 300 });
+    body = this.moveWrap(body, pf, S);
+    const sweaty = doing === "type" && tab?.working_since && Date.now() - tab.working_since > SWEAT_AFTER;
+    const sweat = sweaty ? [0, 1].map((k) => div().absolute().left((A.BOX_W / 2 + (k ? 9 : -12)) * S).w(2 * S).h(3 * S).rounded(2 * S).bg("#8fd0f5")
+      .top((A.BOX_H - 44 + k * 3) * S - lift).loop("opacity", { from: 0, to: 1, period: 900 + k * 300 })) : []; // beads up and fades, no flying back up
+
+    const pal = A.hashOf(a.address);
+    const top = (A.BOX_H - A.HEAD) * S - 20 - lift;
+    at.lift = lift;
+    let bubble = null;
+    const said = this.talkBubble(who, top);
+    if (said) bubble = said;
+    else if (walking) bubble = null;
+    else if (at.spot === "pizza") bubble = this.bubble(top, "#e8604f").frames(rotate(PIZZA_CHAT, pal % PIZZA_CHAT.length), 1800 + (pal % 900));
+    else if (at.spot === "cooler") bubble = this.bubble(top, "#5b4a5e").frames(rotate(CHAT, pal % CHAT.length), 2200 + (pal % 1500));
+    // sleeping: no speech bubble (nobody is speaking), just small z's drifting beside the head, low enough to
+    // stay clear of the whiteboard and signs on the wall above the couch
+    else if (napping) bubble = div().absolute().left((A.BOX_W / 2 + 8) * S).top(top + 22 * S).text_size(10).font_bold()
+      .text_color("#b8a8ff").frames(["z", "zZ", "zZz", "zZ"], 900);
+    else if (alarmed) bubble = this.bubble(top, "#e05252").child("HELP!!").loop("opacity", { from: 0.5, to: 1, period: 400 });
+    else if (st === "blocked") bubble = this.bubble(top, "#e05252").child("!").loop("opacity", { from: 0.5, to: 1, period: 700 });
+    else if (st === "done") bubble = this.bubble(top - 4 * S, "#2f9a50").child("✓");
+
+    return this.walkerBox(`person-${a.address}`, at)
+      .cursor_pointer().on_click((_e, cx) => this.poke(`p:${a.address}`, who, cx))
+      .on_hover((h, cx) => {
+        if (h) this.hovered = a.address;
+        else if (this.hovered === a.address) this.hovered = null;
+        cx.notify();
+      })
+      .children([body, ...sweat, ...this.fxEls(pf, A.BOX_W * S, A.BOX_H * S, S), ...(bubble ? [bubble] : [])]);
+  }
+
+  // What they're working on, in a thought cloud over their head.
+  thought(a, at, g) {
+    const text = (a.title || a.tab_name || a.program?.name || "thinking…").replace(/\s+/g, " ").trim();
+    const x = at.x;
+    const y = at.y - A.HEAD * g.S - (at.lift ?? 0);
+    return div().absolute().left(Math.max(4, x - 20)).top(Math.max(2, y - 46))
+      .child(div().max_w(260).px(8).py(4).rounded(10).bg("#ffffff").border_1().border_color("#5b4a5e")
+        .text_size(10).text_color("#5b4a5e").child(div().truncate().child(`💭 ${text}`)))
+      .child(div().absolute().left(16).top(26).size(7).rounded_full().bg("#ffffff").border_1().border_color("#5b4a5e"))
+      .child(div().absolute().left(22).top(35).size(4).rounded_full().bg("#ffffff").border_1().border_color("#5b4a5e"));
+  }
+
+  // The cat (dino) walks the floor like everyone else (around furniture and feet) and hops up onto a desk to nap.
+  // From one desk to another in the same row it stays up top: along the desk, a leap over the gap (the chair
+  // between), along the next one, and so on; otherwise it jumps down, walks, and jumps up again. Animals may
+  // jump; the toddler never does.
+  kitty(g, cx) {
+    const S = g.S;
+    const c = this.cat;
+    const onDesk = c.goal === "sleep";
+    const pos = onDesk ? g.deskPos(c.desk) : null;
+    const inNest = c.goal === "nest" && g.at.dinonest != null;
+    const x = onDesk ? g.deskRect(c.desk).left + 12 * S : inNest ? g.at.dinonest + A.w("t-dinonest") / 2 : (c.x ?? g.couchX - 20 * S);
+    // in front of the desk / curled up in its nest beside the stone tower / out on the open floor
+    const floorY = onDesk ? pos.y + 7 * S : inNest ? g.base.dinonest - 3 * S : g.floorY + 6 * S;
+    const hop = onDesk ? { x, y: g.deskRect(c.desk).top + 3 * S } : undefined;
+    const spot = `${c.goal}-${c.desk}-${c.since}`;
+    const prev = this.at.cat;
+    const now = Date.now();
+    if (onDesk && prev?.deskI != null && prev.deskI !== c.desk && prev.spot !== spot && now >= prev.until && !prev.waitUntil
+      && g.deskPos(prev.deskI).back === pos.back) {
+      this.at.cat = this.deskTrail(g, prev, c.desk, spot, floorY, hop, now);
+      cx.timer.after(40, (cx) => cx.notify());
+    }
+    const sc = this.babyScene;
+    const licking = sc?.phase === "lick";
+    const at = licking ? this.walk("cat", `lick-${sc.start}`, sc.lx, sc.ly, CAT_SPEED, cx)
+      : this.walk("cat", spot, x, floorY, CAT_SPEED, cx, undefined, hop);
+    if (licking && now >= at.until) at.face = sc.lface;
+    at.deskI = onDesk ? c.desk : null;
+    const walking = now < at.until;
+    const side = (at.face ?? 1) < 0 ? "-l" : "";
+    const i = at.pts.findIndex((p) => p.t > now);
+    const a = at.pts[Math.max(0, (i < 0 ? at.pts.length : i) - 1)], b = at.pts[i < 0 ? at.pts.length - 1 : i];
+    const up = Boolean(a.top || b.top); // on (or jumping onto) a desk top: drawn over the desks
+    const el = div().id("cat").absolute().left(at.x - (A.CAT_W / 2) * S).top(at.y - A.CAT_H * S).w(A.CAT_W * S).h(A.CAT_H * S)
+      .transition("left", { duration: at.dur, easing: a.arc || b.arc ? "ease-out" : "linear" })
+      .transition("top", { duration: at.dur, easing: b.arc ? "ease-out" : a.arc ? "ease-in" : "linear" })
+      .when(!up, (el) => el.child(div().absolute().left((A.CAT_W / 2 - 8) * S).top((A.CAT_H - 2.5) * S).w(16 * S).h(4 * S)
+        .rounded_full().bg("#1a1008").opacity(0.28)))
+      .child(this.moveWrap(A.kitty(walking ? (["walkup", "walkdown"].includes(this.walkAnim("cat-", at, side)) ? this.walkAnim("cat-", at, side) : "walk" + side)
+        : (licking && A.ANIM["cat-lick"] ? "lick" : onDesk || inNest ? "sleep" : "sit") + side), this.fxFor("cat"), S))
+      .children(this.fxEls(this.fxFor("cat"), A.CAT_W * S, A.CAT_H * S, S))
+      .cursor_pointer().on_click((_e, cx) => this.poke("cat", "cat", cx))
+      .when((onDesk || inNest) && !walking, (el) => el.child(div().absolute().left((A.CAT_W / 2 + 12) * S).top(0).text_size(9).font_bold()
+        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 800)))
+      .children([this.talkBubble("cat", -18, A.CAT_W)].filter(Boolean));
+    return { y: up ? (pos ?? g.deskPos(0)).y + 0.05 : at.cy + 0.05, el };
+  }
+
+  // Along the desk tops from desk `fromI` to desk `toI` (same row): walk to the desk's edge, leap the gap in an
+  // arc, land on the next desk, until the target spot.
+  deskTrail(g, prev, toI, spot, floorY, hop, now) {
+    const S = g.S;
+    const top = (i) => g.deskRect(i).top + 3 * S;
+    const left = (i) => g.deskRect(i).left + 3 * S;
+    const right = (i) => g.deskRect(i).left + g.deskRect(i).w - 3 * S;
+    const dir = Math.sign(toI - prev.deskI);
+    const start = this.posOf(prev, now);
+    const pts = [{ x: start.x, y: start.y, t: now, top: true }];
+    const go = (x, y, ms, extra = {}) => { const p = pts[pts.length - 1]; pts.push({ x, y, t: p.t + (ms ?? Math.max(120, Math.abs(x - p.x) / CAT_SPEED)), top: true, ...extra }); };
+    for (let i = prev.deskI; i !== toI; i += dir) {
+      const n = i + dir;
+      const edge = dir > 0 ? right(i) : left(i), land = dir > 0 ? left(n) : right(n);
+      go(edge, top(i));
+      go((edge + land) / 2, Math.min(top(i), top(n)) - 14 * S, 260, { arc: true }); // up …
+      go(land, top(n), 260); // … and down
+    }
+    go(hop.x, hop.y);
+    return { spot, gx: hop.x, gy: floorY, ex: hop.x, ey: floorY, hop, pts, until: pts[pts.length - 1].t, face: dir, deskI: toI };
+  }
+
+  // After dark: the room dims, the floor lamp is on, and busy screens glow.
+  night(W, H, g, byDesk, deskCount, when) {
+    const S = g.S;
+    const [sx, sy, sw, sh] = D2.screen;
+    const els = []; // (the night veil itself comes from light.js)
+    // (the garland needs no light of its own at night)
+    if (g.at.lamp != null) {
+      const lx = g.at.lamp + A.w("floorlamp") / 2, ly = g.floorY - A.h("floorlamp") + 8 * S;
+      els.push(div().absolute().left(lx - 34 * S).top(ly - 26 * S).size(68 * S).rounded_full().bg("#ffd98a").opacity(0.16));
+      els.push(div().absolute().left(lx - 18 * S).top(ly - 12 * S).size(36 * S).rounded_full().bg("#ffe2a0").opacity(0.2));
+    }
+    for (let i = 0; i < deskCount; i++) {
+      const a = byDesk[i];
+      if (!a || this.at[a.address]?.spot !== "desk" || a.status === "idle") continue;
+      const pos = g.deskPos(i);
+      const dr = g.deskRect(i);
+      // Only a soft round glow centred on the slate screen (no box): anything solid here would sit on top of
+      // whoever walks past the desk, and a rectangle does not match the stone monitors.
+      const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
+      const cx = dr.left + (sx + sw / 2) * S, cy = pos.y - (D2.h - sy - sh / 2) * S;
+      for (const [r, o] of [[sw * 0.85, 0.07], [sw * 0.6, 0.09], [sw * 0.4, 0.11]])
+        els.push(div().absolute().left(cx - r * S).top(cy - r * S).size(2 * r * S).rounded_full().bg(color).opacity(o));
+    }
+    return els;
+  }
+
+  // A speech bubble over the middle of a box `boxW` sprite px wide.
+  bubble(top, color, boxW = A.BOX_W) {
+    return U.parchment().absolute().left((boxW * A.S) / 2 - 4).top(top).text_color(color);
+  }
+}

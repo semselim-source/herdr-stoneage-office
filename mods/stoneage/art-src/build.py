@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Stone-age office: turn generated art (art-src/) into sprites (assets/) and sprite sizes (sizes.json).
+Sizes are in sprite px; files are 4x (same convention as the office mod)."""
+import json, os, subprocess, tempfile, glob
+from pixfix import finish
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "..", "assets")
+SCALE = 4          # file px per sprite px
+STAND = 50         # standing height of a person, sprite px
+NAP = 44           # napping on the couch (sitting, head nodding)
+SEATED = 46        # a person seated on the fur-cushion seat (3/4 side view), seat included
+SEAT_RISE = 12     # CHAIR.rise in art.js: a seated person's anchor is this far above the floor
+
+def run(*a):
+    return subprocess.run(a, check=True, capture_output=True, text=True).stdout
+
+def frames(gif, tmp):
+    """Coalesced frames with alpha cleaned (threshold, edge artifacts removed)."""
+    pat = os.path.join(tmp, "f-%03d.png")
+    run("magick", gif, "-coalesce", "-channel", "A", "-threshold", "50%", "+channel",
+        "-shave", "4x4", "-bordercolor", "none", "-border", "4x4", pat)
+    fs = sorted(glob.glob(os.path.join(tmp, "f-*.png")))
+    delays = run("magick", gif, "-format", "%T\n", "info:").split()
+    return fs, [max(60, int(d) * 10) for d in delays]
+
+def union_bbox(fs):
+    x0 = y0 = 10**9; x1 = y1 = 0
+    for f in fs:
+        g = run("magick", f, "-format", "%@", "info:")  # WxH+X+Y
+        wh, x, y = g.split("+"); w, h = map(int, wh.split("x")); x, y = int(x), int(y)
+        if w <= 1 or h <= 1: continue
+        x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + w), max(y1, y + h)
+    return x0, y0, x1 - x0, y1 - y0
+
+def anim(who, doing, factor, sits=False, mirror=False, src=None):
+    gif = os.path.join(HERE, src or f"{who}-{doing}.gif")
+    name = f"p-{who}-{doing}" + ("-l" if mirror else "")
+    with tempfile.TemporaryDirectory() as tmp:
+        fs, delays = frames(gif, tmp)
+        x, y, w, h = union_bbox(fs)
+        tw = max(1, round(w * factor / SCALE)); th = max(1, round(h * factor / SCALE))
+        outs = []
+        for i, f in enumerate(fs):
+            o = os.path.join(tmp, f"o-{i:03d}.png")
+            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", mirror=mirror); outs.append(o)
+        args = ["img2webp", "-loop", "0", "-lossless"]
+        for o, d in zip(outs, delays): args += ["-d", str(d), o]
+        run(*args, "-o", os.path.join(OUT, name + ".webp"))
+    dy = -th + (SEAT_RISE if sits else 0)
+    return name, [tw, th, -(tw // 2), dy]
+
+def still(src, name, width=None, height=None, empty=False):
+    p = os.path.join(HERE, src)
+    out = os.path.join(OUT, name + ".png")
+    g = run("magick", p, "-channel", "A", "-threshold", "50%", "+channel", "-trim", "-format", "%w %h", "info:")
+    w, h = map(int, g.split())
+    if width: tw = width; th = round(h * width / w)
+    else: th = height; tw = round(w * height / h)
+    if empty:
+        run("magick", "-size", f"{tw*SCALE}x{th*SCALE}", "xc:none", out)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = os.path.join(tmp, "t.png")
+            run("magick", p, "-channel", "A", "-threshold", "50%", "+channel", "-trim", "+repage", t)
+            finish(t, out, tw, th)
+    return name, [tw, th]
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    size, animd = {}, {}
+    for who in ("sef", "kodcu", "yerli", "kaya", "cakil", "courier"):
+        if not os.path.exists(os.path.join(HERE, f"{who}-walk.gif")):
+            print("skip (no walk yet):", who); continue
+        # Scale so the standing walk is STAND sprite px tall.
+        with tempfile.TemporaryDirectory() as tmp:
+            fs, _ = frames(os.path.join(HERE, f"{who}-walk.gif"), tmp)
+            _, _, _, h = union_bbox(fs)
+        factor = STAND * SCALE / h
+        for doing in ("walk", "drink", "eat", "carry") if who != "courier" else ("walk", "carry", "drag", "tablet"):
+            if not os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")): continue
+            for m in (False, True):
+                n, v = anim(who, doing, factor, mirror=m); animd[n] = v
+        # 2.5D views: seated side-profile typing (mirrored for desks facing the other way), walking away / toward us.
+        for doing in ("typeside",):
+            src = os.path.join(HERE, f"{who}-{doing}.gif")
+            if os.path.exists(src):
+                # Seated on the stool: SEATED sprite px tall in all (shorter than standing).
+                with tempfile.TemporaryDirectory() as tmp:
+                    fs2, _ = frames(src, tmp)
+                    _, _, _, hs = union_bbox(fs2)
+                f2 = SEATED * SCALE / hs
+                for m in (False, True):
+                    n, v = anim(who, doing, f2, mirror=m); animd[n] = v
+        for doing in ("walkup", "walkdown"):
+            if os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")):
+                n, v = anim(who, doing, factor); animd[n] = v
+        for doing in ("type", "help", "cheer", "nap") if who != "courier" else ():
+            f3 = factor
+            if doing == "nap":
+                # Napping is sitting: about as tall as someone seated at a desk, not as tall as standing.
+                with tempfile.TemporaryDirectory() as tmp:
+                    fs3, _ = frames(os.path.join(HERE, f"{who}-nap.gif"), tmp)
+                    _, _, _, hn = union_bbox(fs3)
+                f3 = NAP * SCALE / hn
+            n, v = anim(who, doing, f3, sits=(doing in ("type",))); animd[n] = v
+        n, v = still(f"{who}.png", f"p-{who}", height=STAND + 2); size[n] = v
+    old = json.load(open(os.path.join(HERE, "sizes.json")))
+    for k in size: old["SIZE"][k] = size[k]
+    for k in animd: old["ANIM"][k] = animd[k]
+    json.dump(old, open(os.path.join(HERE, "sizes.json"), "w"), indent=1)
+    print("characters built:", sorted({k.split("-")[1] for k in animd}))
+
+main()
