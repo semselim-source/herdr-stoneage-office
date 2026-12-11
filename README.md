@@ -1,0 +1,62 @@
+# Taş Devri Ofisi — The Stone Age Office
+
+*Your coding agents, as cave-dwelling coworkers.*
+
+A pixel-art stone-age office for [Herdr](https://herdr.dev) runs across the top of the window, right above your real terminals.
+Every agent you start walks in through the cave door and sits down at a stone desk. From then on, their real status decides what they do:
+
+- **Working:** they type, and their monitor shows code bars.
+- **Blocked:** they stand up and raise a hand.
+- **Done:** they cheer in confetti.
+- **Idle:** they wander off to chat around the water jar, and after a while they doze off on the fur couch.
+
+![The office by day](screenshots/day.png)
+
+## What happens in the cave
+
+- **Real status, real time:** what you see is what your agents are doing. Three finished tasks in five minutes start a feast round the grill.
+- **A grill with a life of its own:** meat cooks, gets eaten down to the bone, or burns if nobody comes. A mammoth calf runs to the water jar, fills its trunk and puts the fire out. Then a courier boy drags in a fresh leg through the door.
+- **A full cast:** a pterodactyl in a bone cage-nest that flies laps of the room, a baby dino that naps on empty desks or in its nest, a tortoise that sweeps, and a toddler who should not be licked by the dino.
+- **Click anything alive:** each creature and coworker has five little scenes. There is also a read-only `#ofis` chat full of Turkish office banter. No model writes it and no tokens are spent: everything is pre-written, and nothing in the office ever touches a terminal.
+- **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Torches flicker on the walls, the grill glows, and sunlight slants in through the windows.
+- **One world outside:** every window looks out on the same prehistoric landscape: cliffs with caves, mammoths, a lake (keep an eye on it), a smoking volcano with pterosaurs circling, a fern forest. Two tiny runners chase each other from window to window.
+- **An optional machine corner:** my own GPU servers stand in the corner as a raptor on a treadmill wheel, a kiln and a tablet archive, and act out their real load. On your machine the corner stays hidden until you point it at your own probe script (see [RECIPE.md](RECIPE.md)).
+- **Kind to your eyes and CPU:** a 🐢 button turns off the decorative motion. Rendering takes about 3 ms, and the scene keeps working from 170 to 520 px tall.
+
+| Golden hour | Night |
+|---|---|
+| ![Golden hour](screenshots/golden-hour.png) | ![Night](screenshots/night.png) |
+
+| The desks | The couch, the grill and the water jar | The machine corner at night |
+|---|---|---|
+| ![Desks](screenshots/desks.png) | ![Social corner](screenshots/social.png) | ![Machines](screenshots/machines-night.png) |
+
+## Install
+
+Tell your agent:
+
+```
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: github.com/semselim-source/herdr-stoneage-office
+```
+
+It copies `layouts/stoneage.json` and the two mods (`stoneage`, `stoneage-irc`) into your Herdr home and checks them. Then switch to the layout from Settings or with `layout.switch stoneage`. Your own layout stays as it was.
+
+**What it runs:** nothing reaches the network by default. Two features call local programs, and only if those programs exist on your machine:
+
+- The machine corner runs a probe script every 30 s.
+- The Orca visitors run `orca orchestration worker-list` (read-only).
+
+Both are described in [RECIPE.md](RECIPE.md).
+
+## Build it yourself
+
+[RECIPE.md](RECIPE.md) is the full brief: another agent can rebuild the office from an empty folder with it. The art pipeline (one pixel grid, one palette, three-quarter view, upper-left light) is in `mods/stoneage/art-src/`, together with its [art direction](mods/stoneage/art-src/ART-DIRECTION.md).
+
+## Credits
+
+Designed and directed by [@semselim-source](https://github.com/semselim-source), and built together with Claude Code.
+All characters, props and landscapes are original and were made for this office. The images were generated with an image model, then refined through the project's own pixel-art pipeline. It is not based on any existing show or game.
+
+---
+
+**Türkçe:** Ajanların taş devrinden bir ofiste çalışıyor. Çalışan yazıyor, takılan el kaldırıyor, biten konfetiyle sevinçten zıplıyor, boşta kalan su testisinin başında sohbet edip kanepede uyukluyor. Mangal yanar, yavru mamut söndürür, kurye taze et getirir. Kolay gelsin! 🦴
