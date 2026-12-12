@@ -15,6 +15,7 @@ import { Floor, reached } from "./nav.js";
 import { IrcLog } from "./irclog.js";
 import * as RPS from "./rps.js";
 import * as FEAST from "./feast.js";
+import * as DP from "./daypart.js";
 import { Seats, seatId } from "./seats.js";
 import { depthSort, nextCrossing } from "./depth.js";
 import * as T from "./talk.js";
@@ -232,7 +233,7 @@ export default class Office extends View {
         }
       });
       // The bird stretches its wings now and then: one lap of the room.
-      cx.timer.every(150000, (cx) => { if (!this.reducedMotion && Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } }); // (decoration: none under reduced motion)
+      cx.timer.every(150000, (cx) => { if (!this.reducedMotion && this.dayPart !== "night" && Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } }); // (decoration: none under reduced motion)
       // The calf gets bored: water up, aim at the pterodactyl.
       cx.timer.every(60000, (cx) => {
         if (!this.mTask && !this.birdGoneToday() && Math.random() < 0.35) { this.mTask = { kind: "bird", phase: "toJar" }; cx.notify(); }
@@ -689,7 +690,7 @@ export default class Office extends View {
     if (c.goal === "baby" && Date.now() - c.since < 30000 && !this.babyScene) return false; // on its way to the toddler
     const r = Math.random();
     // its own nest beside the stone tower: its favourite place to sleep
-    if (g.at.dinonest != null && r < 0.4) {
+    if (g.at.dinonest != null && r < (this.dayPart === "night" ? 0.9 : 0.4)) { // (at night: nearly always its nest)
       this.cat = { goal: "nest", desk: null, since: Date.now() };
     } else if (this.away.length && r < 0.65) {
       this.cat = { goal: "sleep", desk: this.away[Math.floor(Math.random() * this.away.length)], since: Date.now() };
@@ -1020,6 +1021,63 @@ export default class Office extends View {
   }
 
   // ⚙ quality: low (lighter on the machine) → balanced → high (more light rings, wider halos)
+  // The scene's minute of the day: the time button's fixed time, or the real time on "clock".
+  sceneMinute() {
+    const mode = TIME_MODES.includes(shared("stoneage.timeMode")) ? shared("stoneage.timeMode") : "auto";
+    const fixed = { morning: 7 * 60, day: 12 * 60, sunset: 18 * 60 + 15, night: 22 * 60 }[mode];
+    return fixed ?? this.now.getHours() * 60 + this.now.getMinutes();
+  }
+
+  // One routine of a part of the day (daypart.js ON_ENTER), run once when the scene enters it.
+  dayRoutine(name, g, idle, now, cx) {
+    const S = g.S;
+    this.routineLog = [...(this.routineLog ?? []).slice(-7), `${name}@${new Date(now).toTimeString().slice(0, 8)}`]; // (what ran, for the 🐞 view)
+    if (name === "newDay") {
+      // a new day in the scene: the bird that fled and the toddler taken home are back
+      const back = [];
+      if (this.birdGoneToday()) {
+        setShared("stoneage.birdGone", null);
+        try { localStorage.removeItem("office.birdGone"); } catch {}
+        this.birdFlee = null; this.birdMode = { mode: "perch" };
+        back.push({ who: "bird", text: "/me pencereden süzülüp kafes-yuvasına konuyor", delay: 600 });
+      }
+      if (shared("stoneage.babyGone")) {
+        setShared("stoneage.babyGone", null);
+        this.babyScene = null; delete this.at.baby;
+        back.push({ who: "baby", text: "agu! 👶 (yeni gün)", delay: 1500 });
+      }
+      if (back.length) this.say(back, cx);
+    }
+    if (name === "birdDawnCall" && !this.birdGoneToday?.()) {
+      this.say([{ who: "bird", text: "KRAAA-AAAH! 🌅 (günaydın)", delay: 0 }], cx);
+      cx.timer.after(900, (cx) => { this.birdFly(Date.now(), cx); cx.notify(); });
+    }
+    if (name === "dinoWakes" && ["nest", "sleep"].includes(this.cat?.goal)) {
+      this.wanderCat(true);
+      this.say([{ who: "cat", text: "/me yuvasından kalkıp uzun uzun geriniyor 🦕", delay: 400 }], cx);
+    }
+    if (name === "morningSweep") {
+      // the night left some dust and crumbs about: out comes the tortoise
+      for (let k = 0; k < 3; k++) {
+        const x = g.x0 + (0.15 + 0.3 * k + Math.random() * 0.1) * Math.max(80 * S, g.zones.xS - g.x0);
+        this.spill("crumbs", x, g.floorY + 6 * S);
+      }
+      this.say([{ who: "tortoise", text: "/me sabah süpürmesine çıkıyor 🧹", delay: 1200 }], cx);
+    }
+    if (name === "eveningSnack") {
+      const gr = this.grill, hungry = idle.filter((a) => !a.address.startsWith("orca:"));
+      if (gr?.stage === "cooked" && !this.party && !this.snack && hungry.length) {
+        const a = hungry[Math.floor(Math.random() * hungry.length)];
+        this.snack = { addr: a.address, until: now + SNACK_TIME };
+        this.say([{ who: this.who[a.address], text: "akşam yemeği vakti! 🍖", delay: 0 }], cx);
+      } else if (gr && gr.stage !== "cooked" && gr.stage !== "raw" && !this.courierRun) this.courierRun = { start: now };
+    }
+    if (name === "dinoToNest" && g.at.dinonest != null && this.cat?.goal !== "baby") {
+      this.cat = { goal: "nest", desk: null, since: now };
+      this.say([{ who: "cat", text: "/me esneyip yuvasına kıvrılıyor 🌙", delay: 300 }], cx);
+    }
+  }
+
   // 🍖 şölen: a feast on demand (feast.js): every agent and every cast member comes to the grill and eats.
   feastButton() {
     const on = Boolean(this.feast);
@@ -1496,49 +1554,90 @@ export default class Office extends View {
   // a fire white steam rising. With reduced motion it is the same picture, standing still.
   waterJet(W, H) {
     const j = this.jet;
-    if (!j) return [];
+    if (!j) { this.jetT0 = null; return []; }
     const S = A.S, now = Date.now(), still = this.reducedMotion;
-    if (!still) this.wakeAt("jet", now + 90, this.cxNow);
+    this.jetT0 ??= now;
+    if (!still) this.wakeAt("jet", now + 50, this.cxNow); // only while spraying (a few seconds)
+    const T = still ? 0 : now, age = still ? 1e9 : now - this.jetT0;
     const { from: p0, to: p2 } = j;
     const d = Math.hypot(p2.x - p0.x, p2.y - p0.y);
-    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - Math.max(18 * S, d * 0.28) };
+    // the arc: a quadratic curve lifted by the distance (water under pressure, falling to its target)
+    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - Math.max(22 * S, d * 0.32) };
     const at = (t) => { const u = 1 - t; return { x: u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * c.y + t * t * p2.y }; };
-    const T = still ? 0 : now;
-    const wob = Math.sin(T / 70) * 0.6 * S; // the stream trembles a little, like water under pressure
+    const nrm = (t) => { // unit normal of the arc at t (for ripples across the stream)
+      const dx = 2 * (1 - t) * (c.x - p0.x) + 2 * t * (p2.x - c.x), dy = 2 * (1 - t) * (c.y - p0.y) + 2 * t * (p2.y - c.y);
+      const l = Math.hypot(dx, dy) || 1; return { x: -dy / l, y: dx / l };
+    };
+    const snap = (v) => Math.round(v / S) * S;              // on the sprite pixel grid (pixel art, no soft dots)
+    const px = (x, y, w, h, color, alpha) => div().absolute().left(snap(x)).top(snap(y)).w(Math.max(S, snap(w))).h(Math.max(S, snap(h))).bg(color).opacity(alpha);
+    const front = Math.min(1, age / 380);                    // the stream shoots out of the trunk and reaches the target
+    const BREAK = 0.58;                                       // where the solid stream breaks up into drops
     const els = [];
-    // 1) the solid stream: three tapering pieces, a light body with a bright core
-    const piece = (t0, t1, w, color, alpha) => {
+    // 1) the solid stream: a tapering body (dark edge, light body, bright core on its upper side) with a travelling
+    //    ripple, from the trunk to where it breaks up (or to its front while it is still shooting out)
+    const solidEnd = Math.min(BREAK, front);
+    const seg = (t0, t1, w, color, alpha, lift = 0) => {
       const b = PathBuilder.stroke(w);
-      for (let k = 0; k <= 8; k++) { const p = at(t0 + ((t1 - t0) * k) / 8); k ? b.line_to(p.x, p.y + wob * k / 8) : b.move_to(p.x, p.y); }
+      for (let k = 0; k <= 8; k++) {
+        const t = t0 + ((t1 - t0) * k) / 8, p = at(t), n = nrm(t);
+        const r = Math.sin(t * 34 - T / 45) * 0.5 * S * t;   // the ripple grows along the stream
+        const x = p.x + n.x * (r + lift), y = p.y + n.y * (r + lift);
+        k ? b.line_to(x, y) : b.move_to(x, y);
+      }
       return globalThis.window.paint_path(b.build(), Background.solid(color).opacity(alpha)).absolute().left(0).top(0).size_full();
     };
-    const layer = div().absolute().left(0).top(0).w(W).h(H).children([
-      piece(0, 0.22, 3.4 * S, "#5aa9e6", 0.9), piece(0.2, 0.42, 2.6 * S, "#6fb8f0", 0.8), piece(0.4, 0.56, 1.8 * S, "#86c6f5", 0.65),
-      piece(0, 0.3, 1.1 * S, "#e9f7ff", 0.95), piece(0.28, 0.5, 0.8 * S, "#e9f7ff", 0.7),
-    ]);
-    els.push(layer);
-    // 2) droplets flowing along the far half, each a little off the line and smaller as it goes
-    const N = { low: 8, balanced: 16, high: 24 }[U.q()] ?? 16;
-    for (let i = 0; i < N; i++) {
-      const ph = ((T / 380) + i / N) % 1;
-      const t = 0.46 + ph * 0.54, p = at(t);
-      const off = Math.sin(i * 12.9898) * 2.2 * S * ph;
-      const r = Math.max(0.8, (1.6 - ph * 0.7)) * S;
-      els.push(div().absolute().left(Math.round(p.x - r + off)).top(Math.round(p.y - r + off * 0.4)).size(Math.round(2 * r))
-        .rounded_full().bg(i % 3 ? "#9fd6ff" : "#e9f7ff").opacity(0.95 - ph * 0.35));
+    const body = [];
+    // (many short pieces, each overlapping the next, so the taper has no visible steps)
+    const P = 9;
+    for (let k = 0; k < P; k++) {
+      const t0 = Math.max(0, (solidEnd * k) / P - 0.006), t1 = (solidEnd * (k + 1)) / P + 0.006, f = k / P;
+      body.push(seg(t0, t1, (6.4 - 3.6 * f) * S, "#2a74bd", 0.92));          // edge
+      body.push(seg(t0, t1, (4.6 - 2.6 * f) * S, "#5aa8ec", 0.96));          // body
+      body.push(seg(t0, t1, (2.4 - 1.3 * f) * S, "#9fd3f8", 0.9));           // inner light
+      body.push(seg(t0, t1, (1.0 - 0.4 * f) * S, "#f2fbff", 0.95, -1.3 * S)); // highlight on the upper side
     }
-    // 3) at the target: mist, and droplets flung outwards that fall back under gravity
-    els.push(div().absolute().left(Math.round(p2.x - 7 * S)).top(Math.round(p2.y - 6 * S)).w(14 * S).h(12 * S).rounded_full().bg("#cfeeff").opacity(0.28));
-    for (let k = 0; k < 10; k++) {
-      const ph = ((T / 420) + k / 10) % 1, ang = (k / 10) * Math.PI * 2;
-      const x = p2.x + Math.cos(ang) * ph * 11 * S, y = p2.y + Math.sin(ang) * ph * 7 * S + ph * ph * 9 * S;
-      els.push(div().absolute().left(Math.round(x - S)).top(Math.round(y - S)).size(Math.round(1.6 * S)).rounded_full().bg("#b8e4ff").opacity(1 - ph));
+    els.push(div().absolute().left(0).top(0).w(W).h(H).children(body));
+    // 2) the break-up: beads strung along the rest of the arc, getting smaller and wandering off the line; every
+    //    fifth one tears off and falls away under gravity
+    const M = { low: 14, balanced: 30, high: 44 }[U.q()] ?? 30;
+    for (let i = 0; i < M; i++) {
+      const ph = ((T / 560) + i / M) % 1, t = BREAK + ph * (1 - BREAK);
+      if (t > front) continue;
+      const p = at(t), n = nrm(t), off = Math.sin(i * 12.9898 + T / 300) * 1.8 * S * ph;
+      const drop = i % 5 === 0 ? ph * ph * 16 * S : 0;
+      // bigger beads first, then a spray of small ones; a few stretched along their way
+      const sz = ((i % 4 === 0 ? 3.6 : 2.6) - ph * 1.4) * S, long = i % 3 === 0 ? 1.6 : 1;
+      els.push(px(p.x + n.x * off - sz / 2, p.y + n.y * off - sz / 2 + drop, sz * long, sz, i % 3 ? "#6fb8f0" : "#e8f7ff", 0.95 - ph * 0.3));
     }
-    // 4) over a fire: white steam puffs rising and spreading
-    if (j.kind === "fire") for (let k = 0; k < 5; k++) {
-      const ph = ((T / 900) + k / 5) % 1, r = (3 + ph * 7) * S;
-      els.push(div().absolute().left(Math.round(p2.x - r + (k - 2) * 4 * S)).top(Math.round(p2.y - 6 * S - ph * 22 * S - r)).size(Math.round(2 * r))
-        .rounded_full().bg("#f4f4f2").opacity(0.45 * (1 - ph)));
+    // a little spray right at the trunk
+    for (let k = 0; k < 4; k++) {
+      const ph = ((T / 300) + k / 4) % 1, p = at(0.04), n = nrm(0.04);
+      els.push(px(p.x + n.x * (k - 1.5) * 2 * S + ph * 3 * S, p.y + n.y * (k - 1.5) * 2 * S - ph * 2 * S, S, S, "#cfeeff", 0.8 * (1 - ph)));
+    }
+    // 3) the impact (once the stream has arrived): a crown of drops thrown up and out that fall back, a ring
+    //    spreading where it lands, and mist
+    if (front >= 1) {
+      const K = { low: 12, balanced: 22, high: 32 }[U.q()] ?? 22;
+      for (let k = 0; k < K; k++) {
+        const ph = ((T / 640) + k / K) % 1;
+        const ang = -Math.PI * (0.08 + 0.84 * ((k * 0.618) % 1)), v = 0.6 + ((k * 0.37) % 0.7);
+        const x = p2.x + Math.cos(ang) * v * ph * 24 * S, y = p2.y + Math.sin(ang) * v * ph * 20 * S + ph * ph * 24 * S;
+        const sz = (2.8 - ph * 1.6) * S;
+        els.push(px(x - sz / 2, y - sz / 2, sz, sz, k % 2 ? "#a9dcff" : "#e8f7ff", 1 - ph));
+      }
+      for (let k = 0; k < 2; k++) {
+        const ph = ((T / 700) + k / 2) % 1, rw = (6 + ph * 20) * S, rh = (2 + ph * 4) * S;
+        els.push(div().absolute().left(Math.round(p2.x - rw)).top(Math.round(p2.y + 3 * S - rh)).w(Math.round(2 * rw)).h(Math.round(2 * rh))
+          .rounded_full().border_1().border_color("#e8f7ff").opacity(0.55 * (1 - ph)));
+      }
+      els.push(div().absolute().left(Math.round(p2.x - 13 * S)).top(Math.round(p2.y - 10 * S)).w(26 * S).h(18 * S).rounded_full().bg("#d6f0ff").opacity(0.2));
+      els.push(div().absolute().left(Math.round(p2.x - 7 * S)).top(Math.round(p2.y - 6 * S)).w(14 * S).h(10 * S).rounded_full().bg("#eef9ff").opacity(0.3));
+    }
+    // 4) over a fire: steam billowing up and drifting, the bigger the higher
+    if (j.kind === "fire" && front >= 1) for (let k = 0; k < 7; k++) {
+      const ph = ((T / 1100) + k / 7) % 1, r = (3 + ph * 9) * S;
+      els.push(div().absolute().left(Math.round(p2.x - r + (k - 3) * 3 * S + Math.sin(T / 400 + k) * 3 * S)).top(Math.round(p2.y - 6 * S - ph * 28 * S - r))
+        .size(Math.round(2 * r)).rounded_full().bg(k % 2 ? "#f4f4f2" : "#dfe4e8").opacity(0.5 * (1 - ph)));
     }
     return els;
   }
@@ -1678,6 +1777,8 @@ export default class Office extends View {
     }
     const { width: W, height: H } = this.size;
     const list = agents();
+    // the part of the day by the scene time (the time button, or the real time on "clock"): daypart.js
+    this.dayPart = DP.partOf(this.sceneMinute());
     // Agents on other machines are working from home: they're on the video call, not in a chair.
     const now = Date.now();
     // Orca workers come in as coworkers while they work: a desk, a character, typing; read-only.
@@ -1736,7 +1837,8 @@ export default class Office extends View {
     this.present = list.map((a) => this.who[a.address]).filter(Boolean);
     this.idleWho = list.filter((a) => a.status === "idle").map((a) => this.who[a.address]).filter(Boolean);
     this.nicklist = [...new Set(this.present)].map((k) => `${T.PEOPLE[k]?.mode ?? ""}${T.PEOPLE[k]?.nick ?? k}`);
-    for (const addr of this.joined ?? []) if (this.started && this.who[addr]) this.say([{ ...T.joinLine(this.who[addr]), delay: 0 }], cx);
+    for (const addr of this.joined ?? []) if (this.started && this.who[addr])
+      this.say([this.dayPart === "morning" ? { who: this.who[addr], text: "/me esneyerek içeri giriyor 🥱 günaydın!", delay: 0 } : { ...T.joinLine(this.who[addr]), delay: 0 }], cx);
     this.joined = [];
     const S = g.S;
     D.setSceneWidth(W);
@@ -1776,7 +1878,12 @@ export default class Office extends View {
     // Where everyone goes. Long idlers take the couch while there's room; the rest
     // gather around the cooler (or the pizza), alternating sides, further out each pair.
     const idle = here.filter((a) => a.status === "idle").sort((a, b) => this.idleSince[a.address] - this.idleSince[b.address]);
-    const nappers = pizzaHere ? [] : idle.filter((a) => now - this.idleSince[a.address] > NAP_AFTER).slice(0, COUCH_SEATS);
+    // (sooner in the evening, very soon at night: daypart.js NAP_AFTER)
+    const napAfter = DP.NAP_AFTER[this.dayPart] ?? NAP_AFTER;
+    const nappers = pizzaHere ? [] : idle.filter((a) => now - this.idleSince[a.address] > napAfter).slice(0, COUCH_SEATS);
+    // the part of the day's routines, once on entering it (daypart.js; never replayed on the first look)
+    for (const r of DP.entering(this.lastPart, this.dayPart)) this.dayRoutine(r, g, idle, now, cx);
+    this.lastPart = this.dayPart;
     // Rock-paper-scissors (rps.js): two idlers play in front of the jar; they leave the chat ring while they do.
     const game = this.rpsTick(idle, nappers, idle.filter((a) => !nappers.includes(a)), Boolean(pizzaHere || this.party), now, cx);
     const playing = new Set(game ? [...game.players, game.loser].filter(Boolean) : []);
@@ -1910,6 +2017,7 @@ export default class Office extends View {
         ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchLit ? this.torchPts ?? [] : [],
           windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
           lamp: g.at.lamp != null ? { x: g.at.lamp + A.w("floorlamp") / 2, y: g.floorY - A.h("floorlamp") + 8 * S } : null }),
+        ...(this.fireflyEls ?? []),
         ...floor.filter((o) => o.ui).map((o) => o.el),
         ...this.labels(g, byDesk, deskCount),
         ...(this.compactBoard ? [this.compactBoard] : []),
@@ -2024,6 +2132,19 @@ export default class Office extends View {
     }
     // the jar and the tower stand where the windows' light lands: when the windows moved, lay the room out again
     if ((this.windowRects ?? []).map((r) => r.x).join(",") !== winWas) this.wakeAt("windows", Date.now() + 40, this.cxNow);
+    // at night, fireflies blink in the dark outside every window (a few each, drifting; none on low quality or with
+    // reduced motion)
+    // (drawn above the light layer, see renderOffice: the moonlit views are redrawn over the room there)
+    this.fireflyEls = [];
+    if (this.dayPart === "night" && U.q() !== "low" && !this.reducedMotion) (this.windowRects ?? []).forEach((r, i) => {
+      for (let k = 0; k < 3; k++) {
+        const fx = r.x + r.w * (0.22 + 0.27 * k) + ((i * 13 + k * 7) % 9) * S, fy = r.y + r.h * (0.3 + 0.18 * ((i + k) % 3));
+        this.fireflyEls.push(div().absolute().left(Math.round(fx)).top(Math.round(fy)).size(Math.max(2, S)).rounded_full().bg("#e6ff7a")
+          .map((e) => M.loop(e, "opacity", { from: 0, to: 1, period: 1300 + ((i * 3 + k) % 5) * 370 }))
+          .map((e) => M.loop(e, "left", { from: Math.round(fx - 4 * S), to: Math.round(fx + 4 * S), period: 4200 + k * 900 }))
+          .map((e) => M.loop(e, "top", { from: Math.round(fy - 3 * S), to: Math.round(fy + 3 * S), period: 3300 + k * 700 })));
+      }
+    });
     els.push(...backLight(this.lightNow, { W, H, S, wallBottom: g.wallBottom, windows: this.windowRects ?? [], motion: !this.reducedMotion }));
     els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0), this.torchLit));
     if (g.at.umbrellas != null) els.push(D.against("umbrellas", g.at.umbrellas, base));
@@ -2783,7 +2904,7 @@ export default class Office extends View {
     if (said) bubble = said;
     else if (walking) bubble = null;
     else if (at.spot === "pizza") bubble = this.bubble(top, "#e8604f").map((e) => M.frames(e, rotate(PIZZA_CHAT, pal % PIZZA_CHAT.length), 1800 + (pal % 900)));
-    else if (at.spot === "cooler") bubble = this.bubble(top, "#5b4a5e").map((e) => M.frames(e, rotate(CHAT, pal % CHAT.length), 2200 + (pal % 1500)));
+    else if (at.spot === "cooler") { const lines = DP.CHAT[this.dayPart] ?? CHAT; bubble = this.bubble(top, "#5b4a5e").map((e) => M.frames(e, rotate(lines, pal % lines.length), 2200 + (pal % 1500))); }
     // sleeping: no speech bubble (nobody is speaking), just small z's drifting beside the head, low enough to
     // stay clear of the whiteboard and signs on the wall above the couch
     else if (napping) bubble = div().absolute().left((A.BOX_W / 2 + 8) * S).top(top + 22 * S).text_size(10).font_bold()
