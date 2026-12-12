@@ -24,7 +24,7 @@ import { t as TX } from "./strings.js";
 import * as U from "./ui.js";
 import { dayLight, lightLayer, backLight } from "./light.js";
 import { SLICES } from "./windows.js";
-import { planZones, minWidth } from "./layout.js";
+import { planZones, minWidth, planLanes, baseInFront, baseBehind, DEPTH, PAD_Y } from "./layout.js";
 
 // Real weather in the windows. Off by default: it sends your IP address to ipapi.co for a
 // rough location, then asks Open-Meteo for the current conditions there.
@@ -59,11 +59,17 @@ const ROAST = ["counter", "counter-half", "counter-little", "counter-bones"];
 const GRAD_BOW = 2500;
 const COUCH_SEATS = 2;
 const MIN_DESKS = 4;
+// Changes on every load of this module: a reload can keep the view object (and its caches), so cached geometry and
+// the collision grid are keyed on it too — new layout code always lays the room out afresh.
+const LOAD_ID = `${Date.now()}-${Math.random()}`;
 // 2.5D side-profile desk unit, in sprite px: the stool (with whoever sits on it) on the left, the desk on the right.
 const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 45, surface: 22, screen: [18, 4, 10, 10] };
 // The two middle desks of every four face the other way (stool on the right, the sitter facing left), so the
 // coworkers in the middle face each other. Everything placed in a desk unit goes through `mirrorX` for those.
-const mirrored = (i) => i % 4 === 1 || i % 4 === 2;
+// All desks face the same way (the mirrored middle pair was dropped: the owner prefers them parallel). Kept as a
+// switch: set MIRROR_MIDDLE to true to mirror the middle two of every four again.
+const MIRROR_MIDDLE = false;
+const mirrored = (i) => MIRROR_MIDDLE && (i % 4 === 1 || i % 4 === 2);
 // x (sprite px from the unit's left) of something `w` sprite px wide, flipped inside the unit for mirrored desks
 const mirrorX = (i, x, w = 0) => (mirrored(i) ? D2.unit - x - w : x);
 // Floor zones across the strip (fractions of the width): entrance, agents, social corner, machine room.
@@ -506,32 +512,34 @@ export default class Office extends View {
   buildFloor(g, W, H, here, all, deskCount) {
     const S = g.S;
     const F = new Floor(W, g.door.y - 2 * S, H - 2 * S, 3 * S, 11 * S, 5 * S); // personal space: 22 px across, 10 px in depth
-    const padX = 5 * S, padY = 2 * S;
+    const padX = 5 * S, padY = PAD_Y * S;
     const put = (x, w, base, depth, shadow) => F.put(x, w, base, depth, padX, padY, shadow);
     // A desk unit: stool + desk, about 11 sprite px deep.
     for (const i of g.deskIdx) {
       const d = g.deskPos(i);
       const uw = D2.deskX + D2.w - D2.seat + 7;
-      put(d.x + mirrorX(i, D2.seat - 7, uw) * S, uw * S, d.y, 11 * S);
+      put(d.x + mirrorX(i, D2.seat - 7, uw) * S, uw * S, d.y, DEPTH.desk * S);
     }
     const at = g.at;
     const prop = (key, w, depth) => { if (at[key] != null) put(at[key], w, g.base[key], depth); };
-    prop("counter", A.w("counter"), 8 * S);
-    prop("cooler", A.w("cooler"), 6 * S);
-    prop("couch", A.w("couch-lavender"), 11 * S);
-    prop("tree", A.w("cattree"), 6 * S);
-    if (A.SIZE["t-dinonest"]) prop("dinonest", A.w("t-dinonest"), 5 * S);
-    if (A.SIZE["t-tortoisehome"]) prop("tortoisehome", A.w("t-tortoisehome"), 10 * S);
-    prop("plantL", A.w("fig") * 0.45, 5 * S); // footprint = the pot (the fronds are high above)
-    if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, 5 * S);
-    prop("umbrellas", A.w("umbrellas"), 4 * S);
-    if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), 9 * S);
-    if (this.machinesOn) for (const m of MACHINES) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), 10 * S);
+    prop("counter", A.w("counter"), DEPTH.counter * S);
+    prop("cooler", A.w("cooler"), DEPTH.cooler * S);
+    prop("couch", A.w("couch-lavender"), DEPTH.couch * S);
+    prop("tree", A.w("cattree"), DEPTH.tree * S);
+    if (A.SIZE["t-dinonest"]) prop("dinonest", A.w("t-dinonest"), DEPTH.dinonest * S);
+    if (A.SIZE["t-tortoisehome"]) prop("tortoisehome", A.w("t-tortoisehome"), DEPTH.tortoisehome * S);
+    prop("plantL", A.w("fig") * 0.45, DEPTH.plantL * S); // footprint = the pot (the fronds are high above)
+    if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, DEPTH.plantS * S);
+    prop("umbrellas", A.w("umbrellas"), DEPTH.umbrellas * S);
+    if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), DEPTH.hearth * S);
+    if (this.machinesOn) for (const m of MACHINES) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), DEPTH.machine * S);
     for (const a of here) {
       const n = Math.min(3, descendants(all, a.address).length);
       if (!n || this.desk[a.address] == null) continue;
       const d = g.deskPos(this.desk[a.address]);
-      put(d.x + D2.deskX * S, (n - 1) * 13 * S + INTERN_W * S, d.y + 3 * S, 4 * S, false); // where interns() draws them
+      // where interns() draws them (a back desk's stays behind the corridor on a shallow floor)
+      const ib = d.back && g.corridor ? Math.min(d.y + 3 * S, g.corridor.y0 - PAD_Y * S) : d.y + 3 * S;
+      put(d.x + D2.deskX * S, (n - 1) * 13 * S + INTERN_W * S, ib, DEPTH.interns * S, false);
     }
     return F;
   }
@@ -549,8 +557,11 @@ export default class Office extends View {
     const depth = Math.max(100, Math.min(170, Math.round(H * 0.46)));
     const wallBottom = H - depth - 8;
     const wallBase = wallBottom + 2 * P; // where things against the back wall stand
-    const backY = wallBottom + Math.round(depth * 0.45); // the back row's feet
-    const midY = Math.round((backY + floorY) / 2);
+    // five depth lanes (layout.js planLanes): wall-side, rear desks, the walking corridor, social, front desks
+    const L = planLanes({ wallBottom, floorY, S });
+    const [lane1, lane2, lane3, lane4] = L.lanes;
+    const backY = baseBehind(L, lane2, S); // the back row's feet (lane 2, never reaching into the corridor)
+    const midY = lane3;                    // the corridor (walking only: nothing solid stands here)
     // Zones from constraints (layout.js): never past the strip's edges; desks paged when they cannot all fit.
     const cols = Math.max(deskCount, MIN_DESKS);
     const widest = (m) => Math.max(...Object.keys(A.SIZE).filter((k) => k.startsWith(`${m}-`) && !k.endsWith("-l")).map((k) => A.SIZE[k][0])) * S;
@@ -563,39 +574,60 @@ export default class Office extends View {
     const page = Math.max(0, Math.min(pages - 1, this.deskPage ?? 0));
     this.deskPage = page;
     const pageStart = page * perPage, deskIdx = Array.from({ length: Math.min(perPage, cols - pageStart) }, (_, j) => pageStart + j);
-    // the page's desks are centred in the agents zone
-    const span = (deskIdx.length - 1) * colW + unitW, x0d = xA + (xS - xA - span) / 2;
+    // the page's desks start right after the hearth (left-aligned in the agents zone)
+    const x0d = xA;
     const deskPos = (i) => ({ x: Math.round(x0d + (i - pageStart) * colW), y: i % 2 === 0 ? backY : floorY, back: i % 2 === 0 });
     const seat = (i) => { const d = deskPos(i); return { x: d.x + mirrorX(i, D2.seat) * S, y: d.y }; };
     const deskRect = (i) => { const d = deskPos(i); return { left: d.x + mirrorX(i, D2.deskX, D2.w) * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
     const at = {}, base = {};
     const place = (key, x, y) => { at[key] = Math.round(x); base[key] = Math.round(y); };
     // entrance
-    const doorX = Math.max(10, Math.round(xA / 2 - A.w("door") / 2 - 10 * S));
+    // the plant in the back-left corner, the door beside it, the hearth beside the door (compact: the door alone)
+    const potW = A.w("fig") * 0.45;
+    const cornerPlant = !compact && xA >= potW + A.w("door") + 6 * S + (A.SIZE["hearth"] ? A.w("hearth") : 0);
+    const doorX = cornerPlant ? Math.round(plan.margin + potW + 2 * S) : Math.max(10, Math.round(xA / 2 - A.w("door") / 2 - 10 * S));
     place("door", doorX, wallBase);
     // a stone hearth against the wall beside the door (else, where there is no room for it, the spear stand)
     if (!compact && A.SIZE["hearth"] && doorX + A.w("door") + 2 * S + A.w("hearth") < xA - 2 * S) place("hearth", doorX + A.w("door") + 2 * S, wallBase + 8 * S);
     else if (doorX + A.w("door") + 4 * S + A.w("umbrellas") < xA - 4 * S) place("umbrellas", doorX + A.w("door") + 4 * S, wallBase + 2 * S);
-    if (!compact && xA > A.w("fig") * 0.45 + 30 * S) place("plantL", xA - A.w("fig") * 0.45 - 4 * S, midY - 4 * S);
+    if (cornerPlant) place("plantL", plan.margin, wallBase + 4 * S);
     // the front-left corner: the cleaning tortoise's hut, and Dino's nest right beside it
     const hutW = A.SIZE["t-tortoisehome"] ? A.w("t-tortoisehome") : 0;
-    if (hutW) place("tortoisehome", 6 * S, floorY - 2 * S);
+    if (hutW) place("tortoisehome", 6 * S, baseInFront(L, floorY - 2 * S, DEPTH.tortoisehome, S));
     // social, in depth: couch and cat tree at the back, the water jar on its rug in the middle (people chat in a ring
     // around it), the grill at the front, Dino's nest by the couch; the bird's nest-cage hangs on the wall above.
     const sw = xM - xS;
     place("couch", xS + 8 * S, backY - 6 * S);
     // (no machine corner: the palm stands in the right corner, so the tower and nest step left of it)
     const cornerPad = !this.machinesOn && A.SIZE["palm"] ? A.w("palm") * 0.4 + 10 * S : 0;
-    // tower and nest only where they clear the couch (compact strips leave them out)
-    const treeX = xM - A.w("cattree") - 10 * S - cornerPad, nestX = treeX - (A.SIZE["t-dinonest"] ? A.w("t-dinonest") + 2 * S : 0);
     const couchEnd = xS + 8 * S + A.w("couch-lavender");
-    if (!compact && nestX > couchEnd + 4 * S) {
-      place("tree", treeX, backY - 8 * S);
-      // Dino's nest on the floor right beside the stone tower (its side towards the room), a little in front of it
-      if (A.SIZE["t-dinonest"]) place("dinonest", nestX, backY - 2 * S);
+    const treeW = A.w("cattree"), nestW = A.SIZE["t-dinonest"] ? A.w("t-dinonest") : 0, coolerW = A.w("cooler");
+    // Where the daylight from each window lands on the floor (light.js backLight: the shaft slants 26·S to the right
+    // and its patch lies just in front of the wall). The windows come from the previous render's wall (room() draws
+    // them after this); when they move, room() asks for one more render.
+    const beams = (this.windowRects ?? []).map((r) => Math.round(r.x + r.w / 2 + 26 * S)).sort((a, b) => a - b);
+    const patchY = lane1; // lane 1: the floor patch of window light, close to the wall
+    // the water jar stands back, in the first patch of light right of the couch; the stone tower in the next one,
+    // with Dino's nest on the tower's right
+    const jarBeam = beams.find((bx) => bx - coolerW / 2 > couchEnd + 24 * S && bx + coolerW / 2 < xM - 20 * S);
+    const towerBeam = jarBeam != null ? beams.find((bx) => bx > jarBeam + 70 * S && bx + treeW / 2 + 2 * S + nestW < xM - cornerPad - 4 * S) : null;
+    const jarX = jarBeam != null ? jarBeam : xS + sw * 0.56;
+    // tower and nest only where they clear the couch (compact strips leave them out)
+    let treeX = xM - treeW - 10 * S - cornerPad - nestW - 2 * S;
+    if (towerBeam != null) treeX = Math.round(towerBeam - treeW / 2);
+    const nestX = treeX + treeW + 2 * S;
+    if (!compact && treeX > couchEnd + 4 * S) {
+      place("tree", treeX, baseBehind(L, patchY, S));
+      // Dino's nest on the floor right beside the stone tower, on its right
+      if (nestW) place("dinonest", nestX, baseBehind(L, patchY + 6 * S, S));
     }
-    place("cooler", Math.round(xS + sw * 0.56 - A.w("cooler") / 2), midY + 2 * S);
-    place("counter", Math.round(xS + sw * 0.16), floorY);
+    place("cooler", Math.round(jarX - coolerW / 2), baseBehind(L, patchY + 6 * S, S));
+    // the grill at the social area's front left, clear of the chat ring round the jar (whose back-left place used
+    // to fall right behind it, hiding whoever stood there)
+    const ringLeft = jarX - 62 * S;
+    // (and a step clear of the last desk on the left)
+    // lane 4 (social), moved forward as far as its footprint needs to leave the corridor clear
+    place("counter", Math.round(Math.max(xS + 14 * S, Math.min(xS + sw * 0.16, ringLeft - A.w("counter") - 6 * S))), baseInFront(L, lane4, DEPTH.counter, S));
 
     if (this.portraitAt != null) place("birdnest", this.portraitAt + 102, 12 + A.h("w-birdnest"));
     else place("birdnest", Math.round(xS + sw * 0.40), wallBottom - 8 * S);
@@ -608,12 +640,13 @@ export default class Office extends View {
     const mSlot = {};
     if (this.machinesOn && !plan.machinesCompact) MACHINES.forEach((m) => {
       const sw = Math.max(widest(m) * mScale, plan.labelW);
-      place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), midY + 2 * S); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
+      // (rear lane, like the back desks: lane 3 stays a corridor)
+      place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), backY); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
     });
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
     if (!compact && A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
     return {
-      P, S, floorY, backY, midY, wallBottom, wallBase, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
+      P, S, floorY, backY, midY, wallBottom, wallBase, lanes: L.lanes, corridor: L.corridor, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
       deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
       deskCenter: (i) => deskPos(i).x + unitW / 2,
       zones: { xA, xS, xM }, nestByPortrait: this.portraitAt != null,
@@ -786,6 +819,13 @@ export default class Office extends View {
 
   // Lines go out one by one (each after its delay): into the channel log (shared with the stoneage-irc window)
   // and as a speech bubble over the speaker for a few seconds.
+  // A standing spot behind the grill (it would hide whoever stands there) moves to the grill's right.
+  clearOfGrill(g, x, y) {
+    const S = g.S, gx = g.at.counter, gw = A.SIZE["counter"] ? A.w("counter") : 0;
+    if (gx == null || y >= g.base.counter) return x; // in front of the grill: seen anyway
+    return x > gx - 12 * S && x < gx + gw + 12 * S ? gx + gw + 14 * S : x;
+  }
+
   // ── Rock-paper-scissors ────────────────────────────────────────────────────────────────────────────────────
   // Starts now and then when at least two people stand idle at the jar; ends when a player is no longer idle, a
   // party / pizza starts, or someone has two wins. Between games: a few minutes' pause.
@@ -808,7 +848,7 @@ export default class Office extends View {
   rpsPlace(G, g, ringC, place, nappers, bystanders, now, cx) {
     const S = g.S, who = (addr) => this.who[addr];
     // facing each other across the front of the jar, far enough out that it hides neither of them
-    const spot = (side) => ({ spot: "rps", x: ringC.x + (side ? 32 : -32) * S, y: ringC.y + 14 * S, face: side ? -1 : 1 });
+    const spot = (side) => ({ spot: "rps", x: this.clearOfGrill(g, ringC.x + (side ? 32 : -32) * S, ringC.y + 14 * S), y: ringC.y + 14 * S, face: side ? -1 : 1 });
     for (const p of G.players) if (G.phase === "final" || p !== G.loser) place[p] = spot(G.side[p]);
     const there = (addr) => { const at = this.at[addr]; return at?.spot === "rps" && reached(at, now); };
     const wake = (ms) => this.wakeAt("rps", now + ms, cx);
@@ -1081,6 +1121,51 @@ export default class Office extends View {
       else f.phase = next;
     }
     if (this.feast) this.wakeAt("feast", now + (f.phase === "eat" ? Math.max(200, f.lastBite + FEAST.BITE_EVERY - now) : 500), cx);
+    return els;
+  }
+
+  // 🐞 developer debug view (shared "stoneage.debug"): lanes, corridor, collision footprints, paths, anchors.
+  debugButton() {
+    const on = shared("stoneage.debug") === true;
+    return U.leatherButton().id("debug-btn").opacity(on ? 1 : 0.55).when(on, (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => { setShared("stoneage.debug", !on); cx.notify(); })
+      .child("🐞");
+  }
+
+  debugEls(g, W, now) {
+    const F = this.floor, S = g.S, els = [];
+    const box = (x, y, w, h) => div().absolute().left(Math.round(x)).top(Math.round(y)).w(Math.max(1, Math.round(w))).h(Math.max(1, Math.round(h)));
+    const tag = (x, y, text, color) => box(x, y, 0, 0).child(div().absolute().left(0).top(0).px(2).bg("#000000").text_size(8).text_color(color).whitespace_nowrap().child(text));
+    // the corridor band (lane 3 ± a walker's half-depth): nothing solid may reach into it
+    if (g.corridor) els.push(box(0, g.corridor.y0, W, g.corridor.y1 - g.corridor.y0).bg("#00ff88").opacity(0.12));
+    // the five lanes
+    const LANE = ["wall-side", "rear desks", "corridor", "social", "front desks"];
+    (g.lanes ?? []).forEach((y, k) => {
+      els.push(box(0, y, W, 1).bg(k === 2 ? "#00ff88" : "#ffd84a").opacity(0.85));
+      els.push(tag(4, y - 10, `L${k + 1} ${LANE[k]} y=${y}`, k === 2 ? "#00ff88" : "#ffd84a"));
+    });
+    // collision footprints (grown by the walker clearance), as used by A*
+    for (const r of F?.rects ?? []) els.push(box(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0).border_1().border_color("#ff5a5a"));
+    // walking paths: dots along what is still ahead of each walker, and their goal
+    for (const [k, o] of Object.entries(this.at)) {
+      if (!o?.pts || now >= o.until) continue;
+      const pts = o.pts.filter((p) => p.t >= now);
+      let prev = this.posOf(o, now), n = 0;
+      for (const p of pts) {
+        const len = Math.hypot(p.x - prev.x, p.y - prev.y), steps = Math.max(1, Math.floor(len / 8));
+        for (let i = 1; i <= steps && n < 160; i++, n++) els.push(box(prev.x + ((p.x - prev.x) * i) / steps - 1, prev.y + ((p.y - prev.y) * i) / steps - 1, 2, 2).bg("#4ad8ff"));
+        prev = p;
+      }
+      const e = o.pts[o.pts.length - 1];
+      els.push(box(e.x - 3, e.y - 3, 6, 6).border_1().border_color("#4ad8ff"));
+    }
+    // interaction anchors: desk seats, couch seats, the jar, the grill, the door
+    const anchor = (x, y, label) => { els.push(box(x - 3, y - 3, 6, 6).bg("#ffd84a")); els.push(tag(x + 4, y - 4, label, "#ffd84a")); };
+    for (const i of g.deskIdx) { const p = g.seat(i); anchor(p.x, p.y, `seat ${i + 1}`); }
+    if (g.at.couch != null) [0.34, 0.68].forEach((f, k) => anchor(g.couchX + A.w("couch-lavender") * f, g.base.couch - 7 * S, `couch ${k + 1}`));
+    if (g.at.cooler != null) anchor(g.coolerX + A.w("cooler") / 2, g.base.cooler, "jar");
+    if (g.at.counter != null) anchor(g.zoneX + A.w("counter") / 2, g.base.counter, "grill");
+    anchor(g.door.x, g.door.y, "door");
     return els;
   }
 
@@ -1613,7 +1698,8 @@ export default class Office extends View {
     // Geometry and the collision grid only change with the strip's size, the desk count / page, the machine corner,
     // the portrait's place and the interns at each desk: rebuilt when one of those changes, reused otherwise (they
     // were ~25 % of a render). The grid's per-frame A* budget is reset every render.
-    const cacheKey = [W, H, deskCount, A.S, this.machinesOn, this.deskPage ?? 0, this.portraitAt ?? "-"].join("|");
+    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.machinesOn, this.deskPage ?? 0, this.portraitAt ?? "-",
+      (this.windowRects ?? []).map((r) => r.x).join(",")].join("|");
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
     const floorKey = cacheKey + "|" + here.map((a) => `${this.desk[a.address]}:${Math.min(3, descendants(all, a.address).length)}`).join(",");
@@ -1709,7 +1795,7 @@ export default class Office extends View {
       // whoever stands behind is partly behind the jar, as in 2.5D
       const ang = Math.PI * 0.75 + (2 * Math.PI * k) / nC;
       // (wider while a game is on, so the onlookers stand clear of the two players at the jar's front)
-      const x = ringC.x + Math.cos(ang) * (game ? 84 : 60) * S;
+      const x = this.clearOfGrill(g, ringC.x + Math.cos(ang) * (game ? 84 : 60) * S, ringC.y + Math.sin(ang) * (game ? 20 : 16) * S);
       const y = ringC.y + Math.sin(ang) * (game ? 20 : 16) * S;
       place[a.address] = { spot: pizzaHere ? "pizza" : "cooler", x, y, face: x < ringC.x ? 1 : -1 };
     });
@@ -1755,6 +1841,7 @@ export default class Office extends View {
     if (this.cat.goal === "sleep" && !this.away.includes(this.cat.desk)) this.wanderCat();
 
     const alarmed = here.filter((a) => a.status === "blocked" && now - (this.blockedSince[a.address] ?? now) > ALARM_AFTER);
+    this.alarmedNow = alarmed.length > 0; // (the alarm bird panics; room() runs after this)
     const outside = this.babyScene?.phase === "gone" && this.babyScene.momAddr;
     const people = here.filter((a) => a.address !== outside).map((a) => {
       const p = place[a.address];
@@ -1826,10 +1913,11 @@ export default class Office extends View {
         ...floor.filter((o) => o.ui).map((o) => o.el),
         ...this.labels(g, byDesk, deskCount),
         ...(this.compactBoard ? [this.compactBoard] : []),
+        ...(shared("stoneage.debug") === true ? this.debugEls(g, W, now) : []),
         ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
         ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
         ...(list.length ? [] : [this.sign(W, g)]),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), ...this.pagerButtons(g)]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), this.debugButton(), ...this.pagerButtons(g)]),
       ]);
   }
 
@@ -1869,6 +1957,7 @@ export default class Office extends View {
     // Employee of the Month and the remote call in the first odd spots, and plants hanging
     // between. Either side of the room, where the strip is wide: furniture and more windows.
     const winH = Math.max(36, Math.min(96, rail - 44));
+    const winWas = (this.windowRects ?? []).map((r) => r.x).join(",");
     this.windowRects = [];
     const weather = this.weather ?? (when === "winter" ? "snow" : null);
     const turns = new Map(all.map((t) => [t.address, t.turn ?? 0]));
@@ -1879,11 +1968,14 @@ export default class Office extends View {
     }));
     const blockedNow = list.some((a) => a.status === "blocked");
     const specials = [
-      (x) => D.incidentSign(x + 12, 4, winH, Math.floor((now - this.incident) / DAY), blockedNow),
       // the bird's nest is placed from the portrait's spot (in geometry, before this runs): when the spot moves,
       // draw once more right away so the nest follows (else it waits for the next unrelated redraw)
-      (x) => { if (this.portraitAt !== x) { this.portraitAt = x; this.wakeAt("portrait", Date.now() + 40, this.cxNow); } return D.portrait(x + 18, 10, winH + 6, star && (turns.get(star.address) ?? 0) > 0
-        ? { who: this.who[star.address], name: star.space_name } : null); },
+      // (the alarm bird's cage hangs on the free wall just left of the portrait; it replaced the stone TV)
+      (x) => { if (this.portraitAt !== x) { this.portraitAt = x; this.wakeAt("portrait", Date.now() + 40, this.cxNow); }
+        const pic = D.portrait(x + 18, 10, winH + 6, star && (turns.get(star.address) ?? 0) > 0 ? { who: this.who[star.address], name: star.space_name } : null);
+        if (!A.SIZE["w-alarmbird"]) return pic;
+        const bird = D.alarmBird(x + 12 - A.w("w-alarmbird") - 14, 8, Math.floor((now - this.incident) / DAY), blockedNow, Boolean(this.alarmedNow));
+        return div().absolute().left(0).top(0).size_full().child(bird).child(pic); },
       ...(remotes.length ? [(x) => D.videoWall(x + 4, 12, winH + 4, remotes)] : []),
     ];
     const clockX = zoneX - A.w("clock-cat") - 16;
@@ -1930,6 +2022,8 @@ export default class Office extends View {
       // Past the room's right edge the wall packs tight again.
       x = x + 220 > g.end - 60 ? Math.max(x + 136, g.end + 12) : x + 220;
     }
+    // the jar and the tower stand where the windows' light lands: when the windows moved, lay the room out again
+    if ((this.windowRects ?? []).map((r) => r.x).join(",") !== winWas) this.wakeAt("windows", Date.now() + 40, this.cxNow);
     els.push(...backLight(this.lightNow, { W, H, S, wallBottom: g.wallBottom, windows: this.windowRects ?? [], motion: !this.reducedMotion }));
     els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0), this.torchLit));
     if (g.at.umbrellas != null) els.push(D.against("umbrellas", g.at.umbrellas, base));

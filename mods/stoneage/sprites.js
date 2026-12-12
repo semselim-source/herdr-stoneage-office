@@ -131,6 +131,8 @@ export const SIZE = {
   "hearth": [42, 39],
   "w-banner-hand": [19, 34],
   "w-banner-sun": [19, 34],
+  "w-alarmbird": [31, 46],
+  "w-alarmbird-alarm": [31, 46],
   "arcade": [38, 56],
   "armchair": [40, 39],
   "bonsai": [35, 42],

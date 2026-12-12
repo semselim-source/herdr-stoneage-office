@@ -194,6 +194,29 @@ export function incidentSign(x, y, h, days, now) {
     .child(screen);
 }
 
+// The alarm bird: a little red dino-bird dozing in a hanging bone cage; while anybody is blocked it is wide awake
+// and screaming, flapping in its cage (and the cage swings). A stone tag under it keeps the days-without-incident
+// count (it replaced the stone TV). x, y: the cage's top-left.
+// panic: the fire alarm is on (blocked for a long time): it flaps harder and a red glow flashes behind the cage.
+export function alarmBird(x, y, days, alarm, panic = false) {
+  const S = A.S, name = alarm && A.SIZE["w-alarmbird-alarm"] ? "w-alarmbird-alarm" : "w-alarmbird";
+  if (!A.SIZE[name]) return div();
+  const w = A.w(name), h = A.h(name);
+  const swing = panic ? 3 * S : 1.5 * S;
+  const cage = div().absolute().left(0).top(0).w(w).h(h).child(A.still(name, 0, h))
+    .when(alarm, (el) => el.map((e) => M.loop(e, "left", { from: -swing, to: swing, period: panic ? 180 : 260 })));
+  const glow = panic ? [div().absolute().left(-w * 0.4).top(-h * 0.1).w(w * 1.8).h(h * 1.2).rounded_full().bg("#ff3a3a")
+    .map((e) => M.loop(e, "opacity", { from: 0.05, to: 0.4, period: 450 }))] : [];
+  const tag = div().absolute().left(w / 2 - 26).top(h + 2).w(52).h(15).rounded(3).bg(COLOR.stoneDark).border_1()
+    .border_color(alarm ? "#e05252" : COLOR.stone).flex().items_center().justify_center().text_size(8).font_bold()
+    .text_color(alarm ? "#ff7a7a" : "#8dffb0").child(alarm ? "ALARM!" : `${TX.incidentFree ?? "KAZASIZ"} ${days}`);
+  // (the shout pops out on the cage's left, the free wall side: on the right the portrait would cover it)
+  const shout = alarm ? [div().absolute().right(w - 6).top(h * 0.3).px(3).py(1).rounded(3).bg("#fff4e0").border_1().border_color("#e05252")
+    .text_size(8).font_bold().text_color("#c0302f").whitespace_nowrap()
+    .map((e) => M.frames(e, ["KİİİK!", "KİİİİK!!", "ALARM!"], 450))] : [];
+  return div().absolute().left(x).top(y).w(w).h(h + 18).children(glow).child(cage).child(tag).children(shout);
+}
+
 // A person's face in a box w wide: the top of their portrait sprite, `s` px per sprite pixel.
 function face(who, w, s) {
   const name = `p-${who}`;
@@ -286,10 +309,10 @@ export function banner(W, y, text, bg) {
 }
 
 // A spinning red light over the desk, and the whole room washed red in time.
-export function alarm(W, H, x) {
+// The fire alarm (someone blocked for a long time): the room pulses red. (The siren lamp is gone: the alarm bird in
+// its cage beside the portrait is the alarm now — see alarmBird, which panics in this state.)
+export function alarm(W, H, _x) {
   return [
     div().absolute().left(0).top(0).w(W).h(H).bg("#ff2a2a").map((e) => M.loop(e, "opacity", { from: 0, to: 0.13, period: 900 })),
-    div().absolute().left(x - 40).top(0).w(80).h(30).rounded_full().bg("#ff5a5a").map((e) => M.loop(e, "opacity", { from: 0, to: 0.35, period: 450 })),
-    A.still("t-siren", x - A.w("t-siren") / 2, A.h("t-siren")).map((e) => M.loop(e, "opacity", { from: 0.55, to: 1, period: 450 })),
   ];
 }

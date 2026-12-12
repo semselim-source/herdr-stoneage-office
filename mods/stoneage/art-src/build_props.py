@@ -39,6 +39,8 @@ PROPS = {
     "t-keyboard": ("keyboard.png", "w", 16),
     "door-open": ("door-open.png", "h", 59),
     "w-tv": ("walltv.png", "w", 42),
+    "w-alarmbird": ("alarmbird-calm.png", "h", 46),        # caged red dino-bird: dozing (no alarm)
+    "w-alarmbird-alarm": ("alarmbird-alarm.png", "h", 46),  # …screaming in its cage (alarm)
     "t-tortoise": ("tortoise.png", "h", 17),
     "couch-lavender": ("couch.png", "w", 88),  # room for two people sitting (was 60: a footstool next to them)
     "desk-side-a": ("desk-side-a.png", "w", 40),

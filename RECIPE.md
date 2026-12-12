@@ -18,28 +18,28 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - a row (padding 8, gap 8) with the active tab's panes and a hidden 368 px panel (280–900). Panes have the `pane` header (always shown, 30 px, top), a 1 px border and a focus ring. The panel stacks `files` over `changes`;
   - the status bar (`workspace-status`, 28 px).
 
-**Inside the strip.** A sandstone cave wall sits over a packed-earth floor. Where they meet there is a lit rock ledge with a soft shadow. The floor is split left to right into four zones:
+**Inside the strip.** A sandstone cave wall sits over a packed-earth floor. Where they meet there is a lit rock ledge with a soft shadow. The floor is split left to right into four zones, and front to back into five depth lanes (below):
 
-- **Entrance (10 %):**
-  - the door in the wall, with a carved stone "ÇIKIŞ" sign;
-  - an umbrella stand of spears;
-  - a tall slender tree fern in a clay pot;
-  - the tortoise's moss hut.
+- **Entrance:**
+  - a tall slender tree fern in a clay pot in the back-left corner;
+  - the door in the wall beside it, with a carved stone "ÇIKIŞ" sign, and the stone hearth right beside the door;
+  - the tortoise's moss hut at the front.
 - **Agents (the rest, from constraints):**
-  - at least 4 angled stone desks in two staggered rows (back and front); in each group of four the middle two are mirrored, so they face each other;
+  - at least 4 angled stone desks in two staggered rows (back and front), all facing the same way, starting right after the hearth (`MIRROR_MIDDLE` in `main.js` turns the middle two of every four round to face each other);
   - each desk has a stone monitor and keyboard, a fur stool, a patterned rug, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`;
   - zone widths come from `layout.js` (`planZones`): real sprite widths, minimum and preferred widths per zone, desks paged when they do not fit (`◀ masa 1/2 ▶`).
-- **Social (27 %; it runs to the right wall when there is no machine corner):**
+- **Social (gets what is left; it runs to the right wall when there is no machine corner):**
   - a log couch with fur cushions against the back wall;
-  - the stone cat tower with an egg in its nest, and the baby dino's nest on the floor beside it;
-  - a painted water jar on a tiger rug in the middle;
-  - the grill on wheels at the front.
-- **Machines (18 %, optional, see Watch out):**
+  - a painted water jar on a tiger rug, and the stone cat tower with an egg in its nest, each standing in a patch of window daylight (the patches follow the windows); the baby dino's nest on the tower's right;
+  - the grill on wheels at the front left, in front of the corridor and clear of the jar's chat ring (no one can stand hidden behind it).
+- **Machines (optional, see Watch out):**
   - TULPAR, a raptor in a treadmill wheel;
   - TENGRI, a domed kiln with a face;
   - TAMGA, a tablet archive with an owl-like keeper.
 
-  The three stand side by side on one baseline, each with a stone tablet caption above it. A tall palm in a stone pot stands in the corner behind them.
+  The three stand side by side on the rear lane, each with a stone tablet caption above it. A tall palm in a stone pot stands in the corner behind them.
+
+**Depth lanes** (`layout.js` `planLanes`): five equally spaced reference lines from the wall to the front row, computed from the floor's depth (at 320 px: y = 209, 229, 250, 270, 290). 1 wall-side objects; 2 rear desks, couch, machines; 3 the walking corridor, which no solid footprint may reach into (bases are clamped from the real footprint depths in `layout.js` `DEPTH`); 4 social (the grill); 5 front desks. On a shallow floor lane 1 moves nearer the wall so the lanes still span 40 sprite px. They are references, not tracks: walkers move freely over the whole floor, diagonals included.
 
 **On the wall** (all flat front views):
 - a log beam along the ceiling with ivy hanging from it;
@@ -50,9 +50,10 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 - an "AYIN ELEMANI" (employee of the month) portrait of the agent with the most turns, with the pterodactyl's bone cage-nest beside it;
 - a clock;
 - a slate whiteboard counting ÇALIŞAN / BİTEN / BEKLEYEN / MOLADA / UYUYAN (working / done / blocked / idle / napping);
-- a tally stone, a "days without an accident" board and cave paintings.
+- the alarm bird: a little red dino-bird in a bone cage left of the portrait, with a stone tag counting the days without an incident;
+- a tally stone and cave paintings.
 
-**Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), `🍖 şölen` (a feast on demand), and, when the desks are paged, `◀ masa n/m ▶`.
+**Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), `🍖 şölen` (a feast on demand), `🐞` (developer view), and, when the desks are paged, `◀ masa n/m ▶`.
 
 All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall, or narrower than the scene's minimum at 2 px: `minWidth`, 420 px).
 
@@ -65,7 +66,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 | Status | At the desk |
 |---|---|
 | working | Seated in side view on the stool, typing. The monitor shows moving code bars; nameplate dot `#3d8be0`. After 30 min of continuous work, sweat drops appear. |
-| blocked | Stands with a hand up; red `!` on the monitor and a pulsing red `!` bubble; dot `#e05252`. Smoke signals rise from the grill in puffs of three, faster with three or more waiting. After 5 min: a fire alarm, "HELP!!", bouncing. |
+| blocked | Stands with a hand up; red `!` on the monitor and a pulsing red `!` bubble; dot `#e05252`. Smoke signals rise from the grill in puffs of three, faster with three or more waiting. The alarm bird wakes and screams in its cage ("KİİİK!", tag "ALARM!"). After 5 min: the room pulses red, "HELP!!", bouncing, and the bird panics (harder swinging, a red glow). |
 | done | Stands cheering in falling confetti, a green `✓`; dot `#58c26b`. Three finishes within 5 min start an 8-min feast: everyone gathers round the grill and eats. |
 | idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. Typing is only ever drawn at one's own desk. |
 
@@ -158,9 +159,9 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
-  - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs for the mirrored desks; `stills.sh` the first-frame stills for reduced motion.
+  - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs (used when `MIRROR_MIDDLE` is on); `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
-- **Tests and QA** (`art-src/`): `node art-src/test-<layout|nav|seats|depth|light|motion|rps|feast|irclog>.mjs`, no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
+- **Tests and QA** (`art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|motion|rps|feast|irclog>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
 
 ## Watch out
 
@@ -201,4 +202,5 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.
 - Idle people play rock-paper-scissors at the jar; the loser gets a sitter up from the couch (no overlap), two wins end the game.
 - `🍖 şölen` brings every agent and the rest of the cast to the grill; they eat it to the bone and leave.
+- `🐞` shows the five lanes, the corridor band, the collision footprints, the walking paths and the anchors; the corridor band holds no footprint.
 - `node art-src/test-*.mjs` all pass.

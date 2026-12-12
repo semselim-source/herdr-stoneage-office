@@ -22,6 +22,7 @@ const TABLE = {
     time: { auto: "saat", morning: "sabah", day: "gündüz", sunset: "gün batımı", night: "gece" },
     quality: { low: "düşük", balanced: "dengeli", high: "yüksek" },
     feast: "şölen",
+    incidentFree: "KAZASIZ",
   },
   en: {
     unknown: "unknown",
@@ -42,6 +43,7 @@ const TABLE = {
     time: { auto: "clock", morning: "morning", day: "day", sunset: "sunset", night: "night" },
     quality: { low: "low", balanced: "balanced", high: "high" },
     feast: "feast",
+    incidentFree: "NO-INCIDENT",
   },
 };
 

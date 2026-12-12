@@ -1,9 +1,9 @@
 // Constraint-based zone layout for the office strip (pure: no gpui, testable with node: art-src/test-layout.mjs).
 //
 // Four zones left to right: entrance | agents | social | machines. Each has a minimum and a preferred width, in
-// logical px. Minimums are given first; spare width then goes, in order, to (1) the desks until every one has its
-// preferred column, (2) the machines until they are full size, (3) the entrance and social preferred widths, and
-// (4) what is left to agents and social together. Nothing is ever placed past the strip's edges:
+// logical px. Minimums are given first; spare width then goes, in order, to (1) every desk's minimum column, (2) the
+// machines until they are full size, then the desks' preferred column, (3) the entrance and social preferred widths,
+// (4) what is left to the social area (the desks keep their preferred, fairly close spacing). Nothing is ever placed past the strip's edges:
 //
 //   - desks:    same-row neighbours (two columns apart) never overlap: column >= (unit + gap) / 2. If the agents zone
 //               cannot hold every desk at that minimum, desks are paged (`perPage`, `pages`); every agent stays
@@ -34,7 +34,7 @@ export function planZones(p) {
   // same-row desks are two columns apart (>= unit + gap); neighbours in the other row may overlap in depth, but
   // not by more than ~40 % of a desk, so rugs, stools and nameplates stay readable
   const colMin = Math.max((unitW + DESK_GAP * S) / 2, unitW * 0.62);
-  const colPref = Math.max(colMin, unitW * 0.95);
+  const colPref = Math.max(colMin, unitW * 1.05); // a little apart, still closer than the old wide spread
   const cols = Math.max(1, p.cols);
   const agentsFor = (n, col) => (n - 1) * col + unitW;      // first desk's left edge to last desk's right edge
 
@@ -47,7 +47,8 @@ export function planZones(p) {
   const machMin = machinesOn ? slots(MACHINE_MIN_SCALE) : 0;
   const machCompact = 0; // compact: the tablets hang on the wall at the right edge (tabletsX), no floor width
 
-  const entMin = p.door + 2 * margin, entPref = p.door + p.hearth + p.plantPot + 6 * S + 2 * margin;
+  // entrance: the plant in the back-left corner, the door, the hearth right beside it (the desks start after it)
+  const entMin = p.door + 2 * margin, entPref = p.plantPot + p.door + p.hearth + 8 * S + 2 * margin;
   const socMin = p.couch + 2 * margin, socPref = p.social;
   const agMin = agentsFor(1, colMin), agPref = agentsFor(cols, colPref), agAll = agentsFor(cols, colMin);
 
@@ -62,16 +63,16 @@ export function planZones(p) {
   if (spare > 0) ag += give(agAll - ag);                        // (1) every desk at least its minimum column
   if (spare > 0 && machinesOn && !machinesCompact) mach += give(machPref - mach); // (2) machines to full size
   if (spare > 0) ag += give(agPref - ag);                       //     desks to their preferred column
-  if (spare > 0 && !compact) { ent += give(entPref - ent); soc += give(socPref - soc); } // (3)
-  if (spare > 0) { const a = Math.round(spare * 0.55); ag += a; soc += spare - a; spare = 0; } // (4)
+  if (spare > 0 && !compact) { ent += give(entPref - ent); soc += give(socPref - soc); } // (3) entrance, social
+  if (spare > 0) { soc += spare; spare = 0; } // (4) the rest to the social area: desks stay at their preferred spacing
 
   // desks per page: as many as fit at the minimum column
   const capacity = Math.max(1, Math.floor((ag - unitW) / colMin) + 1);
   const perPage = Math.min(cols, capacity);
   const pages = Math.ceil(cols / perPage);
-  const colW = perPage > 1 ? Math.min((ag - unitW) / (perPage - 1), colPref * 2.2) : 0;
-
   const xA = Math.round(ent), xS = Math.round(ent + ag), xM = Math.round(ent + ag + soc);
+  // (from the rounded zone, so a page of desks never spills a pixel past it)
+  const colW = perPage > 1 ? Math.min((xS - xA - unitW) / (perPage - 1), colPref) : 0;
   // the largest scale whose slots fit the machine zone (slots never narrower than a caption)
   let mScale = 0;
   if (machinesOn && !machinesCompact) { let lo = MACHINE_MIN_SCALE, hi = 1; for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (slots(mid) <= mach + 0.5) lo = mid; else hi = mid; } mScale = slots(1) <= mach + 0.5 ? 1 : lo; }
@@ -80,3 +81,34 @@ export function planZones(p) {
     fits: Math.round(ent + soc + mach + ag) <= W,
     plateMax: Math.max(40, Math.round(Math.min(2 * colW, 2 * colMin) - 6)) };
 }
+
+// ── Floor lanes (shallow 2.5D ground plane) ──────────────────────────────────────────────────────────────────────
+// Five equally spaced depth reference lines across the floor, from the wall to the front row:
+//   1 wall-side objects (jar, stone tower, nest) · 2 rear workstations (back desks, couch, machines) ·
+//   3 the main walking corridor (kept clear of solid furniture) · 4 social (grill) and secondary circulation ·
+//   5 front workstations.
+// They are reference lines, not tracks: walkers move freely (A* over the whole floor, diagonals included).
+// Lane 5 is the front row's feet; lane 1 lies 22 sprite px below the wall's foot, or nearer the wall when the floor
+// is shallow, so that the corridor still clears the deepest furniture in front of it (LANE_SPAN sprite px from
+// lane 1 to lane 5). At 320 px: 209, 229, 250, 270, 290.
+export const LANE_SPAN = 40;      // sprite px between lane 1 and lane 5 at least (where the floor allows)
+export const PAD_Y = 2;           // sprite px every footprint is grown by in depth (nav: walkers keep this far)
+export const PERSON_RY = 5;       // sprite px: a walker's half-depth (nav ry)
+// Footprint depths (sprite px, from the piece's base up), shared by the collision grid and the tests.
+export const DEPTH = { desk: 11, counter: 8, cooler: 6, couch: 11, tree: 6, dinonest: 5, tortoisehome: 10,
+  plantL: 5, plantS: 5, umbrellas: 4, hearth: 9, machine: 10, interns: 4 };
+
+export function planLanes({ wallBottom, floorY, S }) {
+  const l5 = floorY;
+  const l1 = Math.max(wallBottom + 2 * S, Math.min(wallBottom + 22 * S, floorY - LANE_SPAN * S));
+  const step = (l5 - l1) / 4;
+  const lanes = [0, 1, 2, 3, 4].map((k) => Math.round(l1 + k * step));
+  // the corridor band: nothing solid (grown by PAD_Y) may reach into lane 3 ± a walker's half-depth
+  const corridor = { y0: lanes[2] - PERSON_RY * S, y1: lanes[2] + PERSON_RY * S };
+  return { lanes, corridor, step };
+}
+
+// The base (front edge) a solid piece of `depth` sprite px may stand on in front of the corridor, at least `want`.
+export const baseInFront = (L, want, depth, S) => Math.max(want, L.corridor.y1 + (depth + PAD_Y) * S);
+// …and behind it, at most `want`.
+export const baseBehind = (L, want, S) => Math.min(want, L.corridor.y0 - PAD_Y * S);
