@@ -119,18 +119,20 @@ export class Floor {
   //              not this walker's problem — it should simply try again next frame, without counting a failure
   //   "occupied" somebody stands on the goal          "nopath" no free way (or this search alone hit its own cap)
   //   "blocked"  a way exists but stays crossed by walkers for longer than a wait
-  plan(from, to, speed, t0, movers = [], still = []) {
+  // extraMs: more time for this one search, beyond the frame's budget (a walker whose long walk keeps running out of
+  // time gets a little more on each try — see walk() — instead of being counted as having no way).
+  // `this.timeCut` says the last null was a time / step cut (not a real "no way").
+  plan(from, to, speed, t0, movers = [], still = [], extraMs = 0) {
     const now = () => globalThis.performance?.now() ?? Date.now();
-    const first = !this.plans;
     this.plans = (this.plans ?? 0) + 1;
-    this.fail = null;
-    if (this.msLeft <= 0 || this.budget <= 0) { this.fail = "busy"; return null; }
+    this.fail = null; this.timeCut = false;
+    if ((this.msLeft <= 0 && extraMs <= 0) || this.budget <= 0) { this.fail = "busy"; return null; }
     const start = now();
-    this.deadline = start + this.msLeft;
+    this.deadline = start + Math.max(0, this.msLeft) + extraMs;
     try {
       const out = this.search(from, to, speed, t0, movers, still);
-      // cut short by the shared budget although it was not the frame's first search: "busy" (others used it up)
-      if (!out && this.cut) this.fail = first ? "nopath" : "busy";
+      // cut short by time or by the frame's shared steps: "busy" — try again (with more time), not "no way"
+      if (!out && this.cut) { this.fail = "busy"; this.timeCut = true; }
       return out;
     } finally { this.msLeft -= now() - start; this.deadline = Infinity; this.cut = false; }
   }

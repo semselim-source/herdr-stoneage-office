@@ -52,7 +52,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 - a slate whiteboard counting ÇALIŞAN / BİTEN / BEKLEYEN / MOLADA / UYUYAN (working / done / blocked / idle / napping);
 - a tally stone, a "days without an accident" board and cave paintings.
 
-**Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), and, when the desks are paged, `◀ masa n/m ▶`.
+**Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), `🍖 şölen` (a feast on demand), and, when the desks are paged, `◀ masa n/m ▶`.
 
 All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall, or narrower than the scene's minimum at 2 px: `minWidth`, 420 px).
 
@@ -89,6 +89,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Double-click the dino:** if it is asleep, it wakes up. If the toddler is about, it runs to her and the licking scene follows by itself. If she isn't, it goes from wherever it is (a desk, the floor) to its nest and sleeps there for 3 min.
 - **Tortoise:** comes out of its hut when something is spilled (crumbs, a bone, the puddle after a fire) and sweeps it, from the nearest open floor when the mess lies under furniture; then goes home.
 - **Rock-paper-scissors** (`rps.js`): a minute after load, then every 4–8 min, the two longest-idle people at the jar face each other in front of it. A count, both show a hand (🪨 📄 ✂️), a tie is replayed (a coin toss after three). The loser sulks to the couch, gets a sitter up and takes their seat; the one who got up plays the winner (nobody on the couch: the loser lies down, the next bystander plays). Two wins end it (🏆). A party, the pizza or a player going back to work ends it too. The lines go to `#ofis`.
+- **🍖 şölen** (`feast.js`): a fresh cooked roast goes on the grill; every agent (any status) leaves their desk for a ring round the grill, and every cast member without an agent walks in through the door as a guest. Once everyone is there (or after 10 s) they eat, a bite every 4 s, down to the bones; then the guests leave through the door and the agents go back. If Çakıl is a guest and the toddler has gone home today, Çakıl carries her in, puts her down by the grill, and on leaving picks her up (she stays put) and carries her out.
+- **Taking a seat from someone** (rock-paper-scissors, or any swap): the newcomer waits beside the seat, the sitter wakes and gets up on the couch (hand raised), steps off to the other side, and only then does the newcomer sit down. Nobody sits on a seat anybody is still physically on.
 - **Double-click the mammoth calf:** if the bird is flying, the calf fills its trunk at the jar and soaks it (a ballistic water jet with droplets and spray); the bird flees through a window.
 
 **Clicks and hovers:**
@@ -132,7 +134,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `depth.js`: stable ground-depth draw order and the moment a walker crosses another thing's depth.
   - `light.js` + `daylight.js`: the only light code. `backLight` (window shafts, dust motes, moonlight, the strip's dark ends) behind people; `lightLayer` (AO, veil, moonlit views, torches, fire, monitor glow) above them. `daylight.js` is the pure time-of-day table.
   - `motion.js`: the animation policy (`loop`, `frames`, reduced motion).
-  - `rps.js`: rock-paper-scissors rules. `irclog.js`: the `#ofis` log with sequence numbers (unread = newer than the last line read).
+  - `rps.js`: rock-paper-scissors rules. `feast.js`: the feast button (guests, ring, phases). `irclog.js`: the `#ofis` log with sequence numbers (unread = newer than the last line read).
   - `ui.js`: design tokens; wood plank, stone tablet, parchment bubble, leather button; contact shadow.
   - `telemetry.js`: probe JSON → per-machine state.
   - `strings.js`: UI text (tr; en kept beside it).
@@ -158,7 +160,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
   - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs for the mirrored desks; `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
-- **Tests and QA** (`art-src/`): `node art-src/test-<layout|nav|seats|depth|light|motion|rps|irclog>.mjs`, no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
+- **Tests and QA** (`art-src/`): `node art-src/test-<layout|nav|seats|depth|light|motion|rps|feast|irclog>.mjs`, no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
 
 ## Watch out
 
@@ -173,6 +175,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.
   - gpui `loop` is a round trip with a period of at least 100 ms, so it can't move things one way. One-way travel (bird laps, runners) is a new element per pass with a linear `transition`.
   - Keep render fast; it measured 2.2–2.8 ms on average here (4–24 desks). Geometry and the collision grid are cached by their inputs.
+  - A plan cut short by time is "busy", not "no way": that walker gets more planning time on its next tries (up to 40 ms), and only repeated cuts count as a failure.
   - Herdr's script engine runs this code far slower than node (a walk across the room plans in 7–10 ms in the app, 0.2 ms in node). Set time budgets from in-app measurements; a budget tuned in node starves every long walk.
   - Lay out nothing until `on_size_change` has reported the strip's real size. Laying out for a default size first puts people on the wall for a frame.
   - The bird's nest is placed from the portrait's wall slot, which is only known after the wall is drawn. When that slot moves, redraw once.
@@ -196,5 +199,6 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - The light changes with the hour (try 07:00, 12:00, 18:00, 22:00). The windows show one continuous landscape, and labels stay readable at night.
 - Without a probe script there is no machine corner, and no errors appear in `herdr-app status`.
 - Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.
-- Idle people play rock-paper-scissors at the jar; the loser gets a sitter up from the couch, two wins end the game.
+- Idle people play rock-paper-scissors at the jar; the loser gets a sitter up from the couch (no overlap), two wins end the game.
+- `🍖 şölen` brings every agent and the rest of the cast to the grill; they eat it to the bone and leave.
 - `node art-src/test-*.mjs` all pass.

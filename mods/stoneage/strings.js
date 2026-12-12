@@ -21,6 +21,7 @@ const TABLE = {
     motionOff: "hareket azaltıldı",
     time: { auto: "saat", morning: "sabah", day: "gündüz", sunset: "gün batımı", night: "gece" },
     quality: { low: "düşük", balanced: "dengeli", high: "yüksek" },
+    feast: "şölen",
   },
   en: {
     unknown: "unknown",
@@ -40,6 +41,7 @@ const TABLE = {
     motionOff: "reduced motion",
     time: { auto: "clock", morning: "morning", day: "day", sunset: "sunset", night: "night" },
     quality: { low: "low", balanced: "balanced", high: "high" },
+    feast: "feast",
   },
 };
 

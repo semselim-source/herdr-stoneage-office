@@ -14,6 +14,7 @@ import * as D from "./decor.js";
 import { Floor, reached } from "./nav.js";
 import { IrcLog } from "./irclog.js";
 import * as RPS from "./rps.js";
+import * as FEAST from "./feast.js";
 import { Seats, seatId } from "./seats.js";
 import { depthSort, nextCrossing } from "./depth.js";
 import * as T from "./talk.js";
@@ -348,7 +349,17 @@ export default class Office extends View {
     // somebody else holds it this walker waits (never two heading for one seat). Anywhere else releases its seat.
     this.seats ??= new Seats();
     const seat = F && !hop && F.rects.some((r) => x >= r.x0 && x <= r.x1 && F.clampY(y) >= r.y0 && F.clampY(y) <= r.y1) ? seatId(x, F.clampY(y)) : null;
-    const mine = seat ? this.seats.claim(seat, key) : (this.seats.release(key), true);
+    let mine = seat ? this.seats.claim(seat, key) : (this.seats.release(key), true);
+    // …and nobody sits down on a seat somebody is still physically on (their claim may already be gone because they
+    // were sent elsewhere — getting up takes a moment): wait until they are off it.
+    if (seat && mine && F) {
+      const sy = F.clampY(y);
+      mine = !Object.entries(this.at).some(([k, o]) => {
+        if (k === key || !o?.pts) return false;
+        const p = this.posOf(o, now);
+        return Math.abs(p.x - x) < F.rx * 0.7 && Math.abs(p.y - sy) < F.ry;
+      });
+    }
     if (!at && !start) {
       // Appearing in place (first draw): on its own spot if it is free, else on the nearest open floor beside it
       // (never on top of somebody, never inside furniture it does not own), marked as not there yet.
@@ -379,10 +390,15 @@ export default class Office extends View {
         if (!mine) throw new Error("seat held by someone else"); // wait (and settle beside it after a few tries)
         goal = hop ? goal : F.freeSpot({ x, y: F.clampY(y) }, others.taken);
         if (!goal) throw new Error("no free spot");
-        pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still);
+        // a long walk that keeps running out of planning time gets more on each try (10 ms more per cut, up to 40)
+        pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still,
+          Math.min(40, 10 * (at?.cuts ?? 0)));
       }
     } catch { pts = null; }
-    if (F && !pts && F.fail === "busy" && at) {
+    if (F && pts && at) at.cuts = 0;
+    // (a search cut short by time counts towards more time next try; after 5 such cuts it is a real failure)
+    if (F && !pts && F.fail === "busy" && F.timeCut && at) at.cuts = (at.cuts ?? 0) + 1;
+    if (F && !pts && F.fail === "busy" && at && (at.cuts ?? 0) <= 5) {
       // Not this walker's failure: the frame's planning budget went to walkers planned before it. Try again in the
       // next frames without counting a failed attempt (counted failures send it to an alternative spot).
       at.waitUntil = now + 120; at.gx = x; at.gy = y; at.spot = spot;
@@ -827,16 +843,38 @@ export default class Office extends View {
     if (G.phase !== "loser") return;
     const L = G.loser, D = G.displaced && nappers.some((a) => a.address === G.displaced) ? G.displaced : null;
     if (D) {
-      // walk up to the couch in front of the sitter, get them up, take their place (their idle times swap, so the
-      // couch rule seats the loser there and the one who got up is free: they come and play the winner)
-      const seat = this.at[D];
-      place[L] = { spot: "rps-couch", x: seat?.gx ?? g.couchX, y: g.base.couch + 8 * S, face: 1 };
-      const at = this.at[L];
-      if (at?.spot === "rps-couch" && reached(at, now)) {
-        [this.idleSince[L], this.idleSince[D]] = [this.idleSince[D], this.idleSince[L]];
-        this.say([{ who: who(L), text: "kalk bakalım, sıra bende 😤", delay: 0 }, { who: who(D), text: "hıh… peki 😒 kazananla ben oynarım!", delay: 1000 }], cx);
-        G.side[D] = G.side[L];
-        RPS.nextRound(G, D);
+      // Taking a couch seat from someone, in order (any seat swap works this way):
+      //   approach  the loser walks up BESIDE the seat (the way out in front of it stays free)
+      //   wake      the sitter is woken and gets up on the couch (hand raised, ~1.2 s)
+      //   out       the sitter steps off the couch to the other side
+      //   swap      only once the seat is empty: their idle times swap, so the couch rule seats the loser there and
+      //             the one who got up comes to play the winner
+      // (the seat's x is taken once, while the sitter is still on it: their walk goal changes as soon as they get up,
+      // and reading it again every frame pushed the spots further right each frame, off the strip)
+      const lift = (G.lift ??= { stage: "approach", who: D, t: now, seatX: this.at[D]?.gx ?? g.couchX });
+      const seatX = lift.seatX, frontY = g.base.couch + 9 * S;
+      place[L] = { spot: "rps-couch", x: seatX - 26 * S, y: frontY, face: 1 };
+      if (lift.stage === "approach") {
+        const at = this.at[L];
+        if (at?.spot === "rps-couch" && reached(at, now)) {
+          lift.stage = "wake"; lift.t = now;
+          this.say([{ who: who(L), text: "kalk bakalım, sıra bende 😤", delay: 0 }, { who: who(D), text: "hı? 😴 …peki, peki", delay: 700 }], cx);
+          this.wakeAt("rps-lift", now + 1250, cx);
+        }
+      } else if (lift.stage === "wake") {
+        if (now - lift.t >= 1200) { lift.stage = "out"; lift.t = now; }
+        else this.wakeAt("rps-lift", lift.t + 1250, cx);
+      }
+      if (lift.stage === "out") {
+        place[D] = { spot: "rps-up", x: seatX + 28 * S, y: frontY + 2 * S, face: -1 };
+        const dat = this.at[D];
+        if ((dat?.spot === "rps-up" && reached(dat, now)) || now - lift.t > 8000) {
+          [this.idleSince[L], this.idleSince[D]] = [this.idleSince[D], this.idleSince[L]];
+          this.say([{ who: who(D), text: "kazananla ben oynarım! 💪", delay: 300 }], cx);
+          G.side[D] = G.side[L];
+          G.lift = null;
+          RPS.nextRound(G, D);
+        }
       }
     } else {
       // nobody on the couch: the loser just lies down there (made a long idler), the next bystander comes over
@@ -942,6 +980,110 @@ export default class Office extends View {
   }
 
   // ⚙ quality: low (lighter on the machine) → balanced → high (more light rings, wider halos)
+  // 🍖 şölen: a feast on demand (feast.js): every agent and every cast member comes to the grill and eats.
+  feastButton() {
+    const on = Boolean(this.feast);
+    return U.leatherButton().id("feast-btn").when(on, (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => { if (!this.feast) this.startFeast(cx); cx.notify(); })
+      .child(`🍖 ${TX.feast}`);
+  }
+
+  startFeast(cx) {
+    const now = Date.now();
+    const present = [...new Set(Object.values(this.who))];
+    // fresh roast on the grill (cooked, uneaten), unless one is already cooked and whole
+    const gr = this.grill;
+    if (!gr || gr.stage !== "cooked" || gr.bites > 0) this.setGrill({ stage: "cooked", since: now, bites: 0, lastBite: now });
+    this.feast = FEAST.newFeast(A.CAST, present, now);
+    this.party = { start: now, feast: true };
+    this.rps = null; this.snack = null;
+    const host = present[0] ?? "sef";
+    this.say([{ who: host, text: "ŞÖLEN! 🍖 herkes mangalın başına!", delay: 0 },
+      ...(this.feast.guests.length ? [{ who: this.feast.guests[0], text: "/me kapıdan kokuyu alıp içeri giriyor 😋", delay: 1400 }] : [])], cx);
+  }
+
+  // The feast's walking and timing; returns the guests' elements (drawn with everyone else, by depth).
+  feastTick(g, here, place, ringC, now, cx) {
+    const f = this.feast;
+    if (!f) return [];
+    const S = g.S, gr = this.grill;
+    const guests = f.phase === "over" ? [] : f.guests;
+    const people = here.filter((a) => !a.address.startsWith("orca:")).map((a) => a.address);
+    const all = [...people, ...guests.map((w) => `guest:${w}`)];
+    const F = this.floor;
+    // (a place that falls inside a piece of furniture — the couch, the jar — moves to the nearest open floor)
+    const spots = FEAST.ring(all.length, ringC.x, ringC.y, Math.max(60, 14 * all.length) * S, 18 * S).map((p) => {
+      if (!F) return p;
+      const q = { x: p.x, y: F.clampY(p.y) };
+      return F.freeAt(q.x, q.y, []) ? { ...q, face: p.face } : { ...(F.openSpotNear(q, []) ?? q), face: p.face };
+    });
+    if (f.phase !== "leave") all.forEach((k, i) => { if (!k.startsWith("guest:")) place[k] = { spot: "pizza", ...spots[i] }; });
+    const els = [];
+    let allThere = true, out = 0;
+    // Çakıl (the toddler's mother) brings the toddler along if she has gone home today: carried in, put down by the
+    // grill to crawl about during the feast, picked up again on the way out.
+    const babyKid = this.critters?.baby;
+    if (f.guests.includes("cakil") && f.bringBaby == null) f.bringBaby = !this.babyHere();
+    guests.forEach((w) => {
+      const key = `guest:${w}`, i = all.indexOf(key);
+      const leaving = f.phase === "leave";
+      const mom = w === "cakil" && f.bringBaby;
+      // leaving with the toddler: first to her (pick her up), then out with her in arms
+      const fetch = mom && leaving && f.babyDown && !f.babyUp && babyKid;
+      const bp = fetch ? (this.at.baby ? this.posOf(this.at.baby, now) : babyKid) : null;
+      const goal = fetch ? { x: bp.x + 14 * g.S, y: bp.y, spot: "fetch-baby", face: -1 }
+        : leaving ? { x: g.door.x, y: g.door.y, spot: "door" } : { ...spots[i], spot: "pizza" };
+      const at = this.walk(key, goal.spot, goal.x, goal.y, WALK_SPEED, cx, this.at[key] ? null : g.door);
+      const there = reached(at, now);
+      if (!leaving && !there) allThere = false;
+      if (mom && !leaving && there && !f.babyDown && babyKid) {
+        // put her down beside her mother; she crawls about from there
+        f.babyDown = true;
+        babyKid.x = at.x + (goal.face < 0 ? -16 : 16) * S; babyKid.y = at.y + 4 * S; babyKid.since = now; babyKid.face = goal.face;
+        delete this.at.baby;
+        setShared("stoneage.babyGone", null);
+        this.say([{ who: "cakil", text: "/me kucağındaki bebeği yavaşça yere bırakıyor 👶", delay: 0 }, { who: "baby", text: "agu! 😊🍖", delay: 900 }], cx);
+      }
+      if (fetch && there) {
+        f.babyUp = true;
+        setShared("stoneage.babyGone", new Date().toDateString());
+        delete this.at.baby;
+        this.say([{ who: "cakil", text: "hadi bakalım minik, eve gidiyoruz 👶", delay: 0 }], cx);
+      }
+      if (leaving && there && !fetch && goal.spot === "door") { out++; delete this.at[key]; return; }
+      const walking = now < at.until, side = (walking ? at.face ?? 1 : goal.face ?? 1) < 0 ? "-l" : "";
+      const carrying = mom && (!f.babyDown || f.babyUp) && A.ANIM[`p-${w}-carry${side}`];
+      const anim = carrying ? `carry${side}` : walking ? this.walkAnim(`p-${w}-`, at, side)
+        : f.phase === "eat" && gr?.stage === "cooked" && A.ANIM[`p-${w}-eat${side}`] ? `eat${side}` : `drink${side}`;
+      els.push({ y: at.cy + 0.1, el: this.walkerBox(`guest-${w}`, at).children([A.actor(w, anim), this.talkBubble(w, (A.BOX_H - A.HEAD) * S - 20)].filter(Boolean)) });
+    });
+    if (f.phase !== "leave") for (const k of people) { const at = this.at[k]; if (!(at?.spot === "pizza" && reached(at, now))) allThere = false; }
+    // bites, faster than the slow feast that three finishes start
+    if (FEAST.biteDue(f, { now, stage: gr?.stage })) { this.bite(now); f.lastBite = now; this.grillNow(now, cx); }
+    const stage = this.grill?.stage;
+    const next = FEAST.nextPhase(f, { now, allThere, stage, guestsOut: guests.every((w) => !this.at[`guest:${w}`]) });
+    if (next !== f.phase) {
+      if (next === "eat") { f.lastBite = now; this.say([{ who: this.present?.[0] ?? f.guests[0] ?? "sef", text: "afiyet olsun! 🍖", delay: 0 }], cx); }
+      if (next === "leave") {
+        f.leaveAt = now; this.party = null;
+        if (f.babyDown && this.at.baby && this.critters?.baby) { // she sits down where she is and waits for her mother
+          const p = this.posOf(this.at.baby, now);
+          this.critters.baby = { ...this.critters.baby, x: p.x, y: p.y, since: now };
+        }
+        this.say([{ who: f.guests[0] ?? this.present?.[0] ?? "sef", text: "doyduk! 🦴 eline sağlık", delay: 0 },
+          ...(f.guests.length ? [{ who: f.guests[f.guests.length - 1], text: "/me karnını sıvazlayıp kapıya yürüyor", delay: 1200 }] : [])], cx);
+      }
+      if (next === "over") {
+        for (const w of f.guests) delete this.at[`guest:${w}`];
+        if (f.babyDown && !f.babyUp) { setShared("stoneage.babyGone", new Date().toDateString()); delete this.at.baby; } // (she leaves with her mother)
+        this.feast = null;
+      }
+      else f.phase = next;
+    }
+    if (this.feast) this.wakeAt("feast", now + (f.phase === "eat" ? Math.max(200, f.lastBite + FEAST.BITE_EVERY - now) : 500), cx);
+    return els;
+  }
+
   qualityButton() {
     const mode = U.QUALITY.mode, next = { low: "balanced", balanced: "high", high: "low" }[mode];
     return U.leatherButton().id("quality-btn").on_click((_e, cx) => { setShared("stoneage.quality", next); cx.notify(); })
@@ -1026,7 +1168,9 @@ export default class Office extends View {
     const span = Math.max(60, g.end - g.start - 40);
     const pick = () => Math.round(g.start + 20 + Math.random() * span);
     const b = this.critters.baby, m = this.critters.mammoth;
-    if (Math.random() < 0.6) { const sp = this.safeSpot(g); if (sp) this.critters.baby = { ...sp, since: Date.now() }; }
+    // (the toddler stays put while her mother comes to pick her up after the feast)
+    const pickup = this.feast?.phase === "leave" && this.feast.babyDown && !this.feast.babyUp;
+    if (!pickup && Math.random() < 0.6) { const sp = this.safeSpot(g); if (sp) this.critters.baby = { ...sp, since: Date.now() }; }
     if (!this.mTask && Math.random() < 0.5) {
       const nap = Math.random() < 0.35;
       this.critters.mammoth = nap ? { x: g.couchX + A.w("couch-lavender") + 10 * S, y: g.base.couch + 6 * S, nap: true, since: Date.now() }
@@ -1570,6 +1714,8 @@ export default class Office extends View {
       place[a.address] = { spot: pizzaHere ? "pizza" : "cooler", x, y, face: x < ringC.x ? 1 : -1 };
     });
     if (game) this.rpsPlace(game, g, ringC, place, nappers, chatters, now, cx);
+    // the feast button: everyone (agents and the rest of the cast as guests) round the grill
+    this.feastEls = this.feastTick(g, here, place, { x: g.zoneX + A.w("counter") / 2, y: g.base.counter }, now, cx);
     // Someone hungry at the grill for a bite (they must still be idle; the bite counts once they've eaten).
     const sn = this.snack;
     if (sn) {
@@ -1658,6 +1804,7 @@ export default class Office extends View {
       ...["baby", "mammoth"].filter((k) => k !== "baby" || this.babyHere()).map((k) => this.critter(k, g, cx)).filter(Boolean),
       ...this.visitorMom(g, now, cx),
       ...[this.tortoise(g, now, cx)].filter(Boolean),
+      ...(this.feastEls ?? []),
     ];
     const floor = depthSort(floorItems);
     // the depths walkers can cross (furniture fronts, standing people): leg() redraws when one is crossed
@@ -1682,7 +1829,7 @@ export default class Office extends View {
         ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
         ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
         ...(list.length ? [] : [this.sign(W, g)]),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), ...this.pagerButtons(g)]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), ...this.pagerButtons(g)]),
       ]);
   }
 
@@ -2513,7 +2660,9 @@ export default class Office extends View {
     // for a way) holds a mug like the people chatting at the jar — never typing in mid-air.
     const atDesk = at.spot === "desk";
     const G = this.rps, rpsWinner = at.spot === "rps" && G && G.winner === a.address && ["loser", "final"].includes(G.phase);
-    let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}` : napping ? "nap"
+    const beingWoken = this.rps?.lift?.who === a.address && this.rps.lift.stage === "wake"; // (gets up on the couch)
+    let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}`
+      : beingWoken ? "help" : napping ? "nap"
       : rpsWinner ? "cheer"
       : st === "done" ? "cheer" : st === "blocked" ? "help"
       : !atDesk ? `drink${side}`
