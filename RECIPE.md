@@ -1,6 +1,6 @@
 # Taş Devri Ofisi
 
-A stone-age office in pixel art runs across the top of the Herdr window, above the real terminals. Every coding agent is a cave-dweller coworker at a stone desk. Their real status drives what they do: they type, stand with a hand up, cheer, or wander off to chat by the water jar and nap on the fur couch. Around them a grill cooks and burns, a mammoth calf puts out fires, a pterodactyl lives in a cage-nest, a baby dino naps in its nest, a tortoise sweeps, a toddler crawls, and a courier boy brings meat. Light follows the clock, and one continuous prehistoric landscape shows through every window. The lines in the `#ofis` chat are pre-written Turkish banter: no model writes them and nothing in the office touches a terminal.
+A stone-age office in pixel art runs across the top of the Herdr window, above the real terminals. Every coding agent is a cave-dweller coworker at a stone desk. Their real status drives what they do: they type, stand with a hand up, cheer, or wander off to chat by the water jar, play rock-paper-scissors and nap on the fur couch. Around them a grill cooks and burns, a mammoth calf puts out fires, a pterodactyl lives in a cage-nest, a baby dino naps in its nest, a tortoise sweeps, a toddler crawls, and a courier boy brings meat. Light follows the clock, and one continuous prehistoric landscape shows through every window. The lines in the `#ofis` chat are pre-written Turkish banter: no model writes them and nothing in the office touches a terminal.
 
 ![Taş Devri Ofisi](preview.png)
 
@@ -25,9 +25,10 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - an umbrella stand of spears;
   - a tall slender tree fern in a clay pot;
   - the tortoise's moss hut.
-- **Agents (45 %):**
-  - at least 6 angled stone desks in two staggered rows (back and front);
-  - each desk has a stone monitor and keyboard, a fur stool, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`.
+- **Agents (the rest, from constraints):**
+  - at least 4 angled stone desks in two staggered rows (back and front); in each group of four the middle two are mirrored, so they face each other;
+  - each desk has a stone monitor and keyboard, a fur stool, a patterned rug, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`;
+  - zone widths come from `layout.js` (`planZones`): real sprite widths, minimum and preferred widths per zone, desks paged when they do not fit (`◀ masa 1/2 ▶`).
 - **Social (27 %; it runs to the right wall when there is no machine corner):**
   - a log couch with fur cushions against the back wall;
   - the stone cat tower with an egg in its nest, and the baby dino's nest on the floor beside it;
@@ -40,17 +41,20 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 
   The three stand side by side on one baseline, each with a stone tablet caption above it. A tall palm in a stone pot stands in the corner behind them.
 
-**On the wall:**
-- eight rock windows;
+**On the wall** (all flat front views):
+- a log beam along the ceiling with ivy hanging from it;
+- plank shelves of bark books, scrolls, potions and candles, one above each desk;
+- cave-painting banners (a hand print, a spiral sun), one per picture slot;
+- rock windows;
 - torches between the desks;
 - an "AYIN ELEMANI" (employee of the month) portrait of the agent with the most turns, with the pterodactyl's bone cage-nest beside it;
 - a clock;
 - a slate whiteboard counting ÇALIŞAN / BİTEN / BEKLEYEN / MOLADA / UYUYAN (working / done / blocked / idle / napping);
 - a tally stone, a "days without an accident" board and cave paintings.
 
-**Top left:** three leather buttons, `💬 #ofis`, `🐢` and `🕐 saat` (day/night).
+**Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), and, when the desks are paged, `◀ masa n/m ▶`.
 
-All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall).
+All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall, or narrower than the scene's minimum at 2 px: `minWidth`, 420 px).
 
 With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gelsin." ("Nobody here yet. Start an agent and they'll come in.").
 
@@ -63,7 +67,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 | working | Seated in side view on the stool, typing. The monitor shows moving code bars; nameplate dot `#3d8be0`. After 30 min of continuous work, sweat drops appear. |
 | blocked | Stands with a hand up; red `!` on the monitor and a pulsing red `!` bubble; dot `#e05252`. Smoke signals rise from the grill in puffs of three, faster with three or more waiting. After 5 min: a fire alarm, "HELP!!", bouncing. |
 | done | Stands cheering in falling confetti, a green `✓`; dot `#58c26b`. Three finishes within 5 min start an 8-min feast: everyone gathers round the grill and eats. |
-| idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. |
+| idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. Typing is only ever drawn at one's own desk. |
 
 - **Characters:** an agent's program picks its character when that one is free (`claude`→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
 - **Arriving and leaving:** new agents walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
@@ -83,7 +87,9 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Bird:** the pterodactyl sits in its cage-nest beside the portrait and flies a lap of the room now and then (and when clicked). If the mammoth sprays it, it flees through a window and stays away until the next day.
 - **Baby dino:** naps on empty desks (hopping along the desk tops) or curled up in its own nest beside the stone tower. If it licks the sitting toddler, she cries and Çakıl carries her out.
 - **Double-click the dino:** if it is asleep, it wakes up. If the toddler is about, it runs to her and the licking scene follows by itself. If she isn't, it goes from wherever it is (a desk, the floor) to its nest and sleeps there for 3 min.
-- **Tortoise:** sweeps the floor along the baseboard and rests in front of its hut.
+- **Tortoise:** comes out of its hut when something is spilled (crumbs, a bone, the puddle after a fire) and sweeps it, from the nearest open floor when the mess lies under furniture; then goes home.
+- **Rock-paper-scissors** (`rps.js`): a minute after load, then every 4–8 min, the two longest-idle people at the jar face each other in front of it. A count, both show a hand (🪨 📄 ✂️), a tie is replayed (a coin toss after three). The loser sulks to the couch, gets a sitter up and takes their seat; the one who got up plays the winner (nobody on the couch: the loser lies down, the next bystander plays). Two wins end it (🏆). A party, the pizza or a player going back to work ends it too. The lines go to `#ofis`.
+- **Double-click the mammoth calf:** if the bird is flying, the calf fills its trunk at the jar and soaks it (a ballistic water jet with droplets and spray); the bird flees through a window.
 
 **Clicks and hovers:**
 - Click a person or their desk: focus their pane (`pane.focus`).
@@ -91,8 +97,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Hover a person: a thought cloud shows what they are working on (tab title, else tab name, else program).
 - Click any living thing: it plays one of five little scenes at random, never the same twice in a row (`pokes.js`): a line in `#ofis`, a bubble, a body move and an effect.
 - `💬 #ofis` opens the read-only chat window (mod `stoneage-irc`, 560×300, mIRC look, nick list `@%+` first). A red dot marks unseen lines.
-- `🐢` switches reduced motion on or off. While it is on, every decorative loop stops (flicker, smoke, code bars, pulsing bubbles); walking continues. The setting is kept in shared state.
-- `🕐 saat` → `☀️ gündüz` → `🌙 gece`: light by the clock, always day (12:00), or always night (22:00). The setting is kept in shared state `stoneage.timeMode`.
+- `🐢` switches reduced motion on or off (shared `stoneage.reducedMotion`). While it is on: decorative loops rest, text cycles show their first entry, animated `.webp` sprites draw their first frame (`assets/still/`, made by `art-src/stills.sh`), outdoor life and the bird's random lap are not scheduled. Walking continues. The policy is `motion.js`; nothing patches gpui-kit.
+- The time button: light by the clock, or pinned to morning (07:00), day (12:00), sunset (18:15) or night (22:00) (shared `stoneage.timeMode`). The quality button: `low` (no flicker, no moonlight shafts, no outdoor life), `balanced`, `high` (shared `stoneage.quality`).
 
 **Time of day:**
 - Light is interpolated minute by minute: night → dawn (06:30) → day (08:00–16:30) → golden hour (18:00) → dusk (19:30) → night (21:00).
@@ -120,9 +126,14 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Layout** `layouts/stoneage.json`: the node tree above. It uses the shipped mods `workspace-chrome`, `spaces`, `tabs`, `pane`, `files`, `changes` and `workspace-status`, plus the two mods here.
 - **Mod `stoneage`** (`mod.json`: `{ "place": "none", "title": "Tas Devri Ofisi" }`):
   - `main.js`: the scene. Seats agents by address; tracks status times; computes the geometry (`geometry()`, zones, desks `D2 = {unit 52, seat 10, deskX 14, w 36, h 45, surface 22}`); runs walkers, grill, bird, critters, toddler, courier, Orca visitors and the machine corner; `render()`.
-  - `nav.js`: `Floor`, an A* depth grid with inflated footprints, a seat way-in corridor, space-time reservations and a per-frame search budget.
-  - `light.js`: day cycle, torch and fire pools, window shafts, ambient occlusion.
-  - `ui.js`: design tokens; wood plank, stone tablet, parchment bubble, leather button; contact shadow; the reduced-motion `loop` switch.
+  - `layout.js`: `planZones` / `minWidth`, the constraint zone layout (pure, tested).
+  - `nav.js`: `Floor`, an A* depth grid with inflated footprints and a seat way-in corridor. Walks are checked exactly in space and time against everyone walking (`sweep`: no sampling) and standing; paths collapse to corners before smoothing; `reached()` is the one arrival test (an alternative spot is not arrival); a per-frame planning budget in steps and milliseconds of planning time, with failures labelled `busy` / `occupied` / `nopath` / `blocked`.
+  - `seats.js`: seat reservations (claimed before setting off, one per walker).
+  - `depth.js`: stable ground-depth draw order and the moment a walker crosses another thing's depth.
+  - `light.js` + `daylight.js`: the only light code. `backLight` (window shafts, dust motes, moonlight, the strip's dark ends) behind people; `lightLayer` (AO, veil, moonlit views, torches, fire, monitor glow) above them. `daylight.js` is the pure time-of-day table.
+  - `motion.js`: the animation policy (`loop`, `frames`, reduced motion).
+  - `rps.js`: rock-paper-scissors rules. `irclog.js`: the `#ofis` log with sequence numbers (unread = newer than the last line read).
+  - `ui.js`: design tokens; wood plank, stone tablet, parchment bubble, leather button; contact shadow.
   - `telemetry.js`: probe JSON → per-machine state.
   - `strings.js`: UI text (tr; en kept beside it).
   - `talk.js`: `#ofis` cast and lines.
@@ -145,7 +156,9 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
+  - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs for the mirrored desks; `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
+- **Tests and QA** (`art-src/`): `node art-src/test-<layout|nav|seats|depth|light|motion|rps|irclog>.mjs`, no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
 
 ## Watch out
 
@@ -159,7 +172,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Rendering rules:**
   - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.
   - gpui `loop` is a round trip with a period of at least 100 ms, so it can't move things one way. One-way travel (bird laps, runners) is a new element per pass with a linear `transition`.
-  - Keep render fast; it measured 2.7 ms on average here. A* search has a frame budget.
+  - Keep render fast; it measured 2.2–2.8 ms on average here (4–24 desks). Geometry and the collision grid are cached by their inputs.
+  - Herdr's script engine runs this code far slower than node (a walk across the room plans in 7–10 ms in the app, 0.2 ms in node). Set time budgets from in-app measurements; a budget tuned in node starves every long walk.
   - Lay out nothing until `on_size_change` has reported the strip's real size. Laying out for a default size first puts people on the wall for a frame.
   - The bird's nest is placed from the portrait's wall slot, which is only known after the wall is drawn. When that slot moves, redraw once.
   - A double-click arrives as `on_click` with `click_count` 2, after a first `click_count` 1 click.
@@ -167,7 +181,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Light:** sprites can't be relit. Light is translucent shapes and gradients laid over the scene, so keep it subtle.
 - **Hard rule:** nobody overlaps. Use goal deconfliction, wait-and-retry, and animals moving out of a doorway after two waits. There is no straight-line fallback through people.
 - **Language:** all character text is Turkish (`talk.js`, `pokes.js`). UI text is in `strings.js`, with `LANG = "tr"` (`en` is provided).
-- **Sizes:** the strip works from 170 to 520 px tall. Under 210 px the scale drops to S = 1 and machine captions become one line. There are 6 desks minimum, more as agents join.
+- **Sizes:** the strip works from 170 to 520 px tall and from about 240 px wide. Under 210 px tall, or narrower than 420 px, the scale drops to S = 1: the status board becomes one line at the top right, and with a compact machine corner it carries the three machines' status dots. There are 4 desks minimum, more as agents join, paged when they do not fit.
 
 ## Done when
 
@@ -182,3 +196,5 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - The light changes with the hour (try 07:00, 12:00, 18:00, 22:00). The windows show one continuous landscape, and labels stay readable at night.
 - Without a probe script there is no machine corner, and no errors appear in `herdr-app status`.
 - Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.
+- Idle people play rock-paper-scissors at the jar; the loser gets a sitter up from the couch, two wins end the game.
+- `node art-src/test-*.mjs` all pass.

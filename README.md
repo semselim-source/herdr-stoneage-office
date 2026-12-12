@@ -21,9 +21,13 @@ Every agent you start walks in through the cave door and sits down at a stone de
 - **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Torches flicker on the walls, the grill glows, and sunlight slants in through the windows.
 - **One world outside:** every window looks out on the same prehistoric landscape: cliffs with caves, mammoths, a lake (keep an eye on it), a smoking volcano with pterosaurs circling, a fern forest. Two tiny runners chase each other from window to window.
 - **An optional machine corner:** my own GPU servers stand in the corner as a raptor on a treadmill wheel, a kiln and a tablet archive, and act out their real load. On your machine the corner stays hidden until you point it at your own probe script (see [RECIPE.md](RECIPE.md)).
-- **Day or night, your call:** the 🕐 button follows your clock, or pins the office to ☀️ day or 🌙 night. By day the torches hang unlit; at dusk they flare up.
+- **Time of day, your call:** the 🕐 button follows your clock, or pins the office to morning, day, sunset or night. By day the torches hang unlit; at dusk they flare up. A ⚙ button picks the light quality (low, balanced, high).
+- **A cosy cave:** a log beam along the ceiling with ivy hanging from it, plank shelves of bark books, potions and candles, cave-painting banners, patterned rugs, and two middle desks that face each other.
+- **Rock-paper-scissors:** now and then two idle coworkers play taş-kağıt-makas at the water jar. The loser sulks off to the couch and gets someone up from it, and that one plays the winner. Two wins take the game.
 - **Double-click the baby dino:** it wakes up and goes looking for the toddler (you know what happens next), or, if she has gone home, it trots off to its nest for a nap.
-- **Kind to your eyes and CPU:** a 🐢 button turns off the decorative motion. Rendering takes about 3 ms, and the scene keeps working from 170 to 520 px tall.
+- **Double-click the mammoth calf:** if the pterodactyl is out flying, the calf fills its trunk and soaks it, and the bird flees through a window.
+- **Kind to your eyes and CPU:** a 🐢 button stills every decorative animation (animated sprites show their first frame). Rendering takes about 2–3 ms. The scene fits strips from 170 to 520 px tall and from about 240 px wide; with many agents the desks are paged (◀ masa 1/2 ▶).
+- **Solid underneath:** nobody walks through furniture or anybody else, seats are reserved before anyone sets off, and the draw order follows people as they walk past desks. Node tests cover the layout, paths, seats, depth, light, motion and the game (`mods/stoneage/art-src/test-*.mjs`).
 
 | Golden hour | Night |
 |---|---|

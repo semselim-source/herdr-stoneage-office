@@ -2,48 +2,33 @@
 // sprites cannot be relit, so light is a warm or cool veil laid over them, which is also how the people and
 // furniture "catch" it. Everything here is drawn above the floor items and below the UI.
 //
-//   dayLight(date)   the time of day, interpolated by the minute: room veil, sky, window light, torch strength
-//   lightLayer(...)  the elements: night/dusk veil, torch pools on wall and floor, fire glow from the grill and
-//                    the kiln, daylight shafts from the windows, ambient occlusion along the wall's foot
+// This file is the ONE place light is computed and drawn (main.js only hands it positions):
+//
+//   dayLight(date)    the time of day, interpolated by the minute: room veil, sky, window light, torch strength
+//   backLight(L, ctx) drawn behind the people and furniture (it falls on the wall and the floor):
+//                     window light — daylight shafts with dust motes, or moonlight shafts — and the dark ends
+//                     of the strip (architectural shadow)
+//   lightLayer(L, ctx) drawn above them, below the UI: ambient occlusion along the wall's foot, the room's veil
+//                     (dawn, dusk, night), the moonlit views redrawn above the veil (the outside never darkens
+//                     like the room), torch pools, fire glow (grill, kiln), monitor emission, the floor lamp
+//
+// Layers, in order: ambient (veil) · daylight / moonlight (back) · local fire · torches · monitors · contact and
+// architectural shadow (AO here, contact shadows in main.js groundShadows). Nothing here takes clicks: no handlers,
+// so pointer events reach what is below. The operational UI (labels, tablets, buttons) is drawn after all light.
+import * as M from "./motion.js";
 import { div, PathBuilder, Background } from "gpui-kit";
-import { COLOR } from "./ui.js";
+import { COLOR, LIGHT_CFG, q } from "./ui.js";
+import { image } from "gpui-kit";
 
-// [minute of day, veil colour, veil alpha, torch strength 0..1, window light colour, window alpha, sky top, sky bottom, stars]
-const KEYS = [
-  [0,    "#141a3a", 0.46, 1.0,  "#9fb7ff", 0.05, "#141c38", "#2a3766", true],
-  [330,  "#141a3a", 0.46, 1.0,  "#9fb7ff", 0.05, "#141c38", "#2a3766", true],
-  [390,  "#ff8f6b", 0.14, 0.7,  "#ffc49a", 0.10, "#9cc3e6", "#f4b98a", false],
-  [480,  "#fff2d0", 0.0,  0.35, "#fff4d6", 0.14, "#7fc4f0", "#c4e6f8", false],
-  [990,  "#fff2d0", 0.0,  0.35, "#fff4d6", 0.14, "#7fc4f0", "#c4e6f8", false],
-  [1080, "#ff8a3a", 0.12, 0.55, "#ffb070", 0.16, "#f7c98b", "#f29a6b", false],
-  [1170, "#3b2a6e", 0.30, 0.85, "#e07a5f", 0.08, "#3a3a6e", "#e07a5f", false],
-  [1260, "#141a3a", 0.46, 1.0,  "#9fb7ff", 0.05, "#141c38", "#2a3766", true],
-  [1440, "#141a3a", 0.46, 1.0,  "#9fb7ff", 0.05, "#141c38", "#2a3766", true],
-];
-
-const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-const toHex = (rgb) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-const mix = (a, b, t) => toHex(hex(a).map((v, i) => v + (hex(b)[i] - v) * t));
-const lerp = (a, b, t) => a + (b - a) * t;
-export const alpha = (c, a) => c + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
-
-export function dayLight(date) {
-  const m = date.getHours() * 60 + date.getMinutes();
-  let i = 0;
-  while (i < KEYS.length - 2 && KEYS[i + 1][0] <= m) i++;
-  const a = KEYS[i], b = KEYS[i + 1], t = b[0] === a[0] ? 0 : (m - a[0]) / (b[0] - a[0]);
-  return {
-    veil: mix(a[1], b[1], t), veilA: lerp(a[2], b[2], t),
-    torch: lerp(a[3], b[3], t),
-    win: mix(a[4], b[4], t), winA: lerp(a[5], b[5], t),
-    sky: { top: mix(a[6], b[6], t), bottom: mix(a[7], b[7], t), stars: t < 0.5 ? a[8] : b[8] },
-    dark: lerp(a[2], b[2], t) > 0.25,
-  };
-}
+import { dayLight, alpha } from "./daylight.js";
+export { dayLight, alpha };
 
 // A soft round light: three nested discs, brightest in the middle.
+const RINGS = { low: [[1, 0.45], [0.5, 1]], balanced: [[1, 0.25], [0.78, 0.4], [0.56, 0.6], [0.34, 1]],
+  high: [[1.25, 0.12], [1, 0.22], [0.84, 0.34], [0.68, 0.48], [0.52, 0.66], [0.34, 1]] };
 function pool(x, y, r, color, a) {
-  return [[1, 0.25], [0.78, 0.4], [0.56, 0.6], [0.34, 1]].map(([k, o]) =>
+  r *= LIGHT_CFG.lightRadiusFactor;
+  return (RINGS[q()] ?? RINGS.balanced).map(([k, o]) =>
     div().absolute().left(Math.round(x - r * k)).top(Math.round(y - r * k)).size(Math.round(2 * r * k)).rounded_full().bg(color).opacity(a * o));
 }
 // Flat ellipse of light on the floor.
@@ -51,7 +36,7 @@ function floorPool(x, y, w, h, color, a) {
   return [[1, 0.5], [0.6, 1]].map(([k, o]) =>
     div().absolute().left(Math.round(x - (w * k) / 2)).top(Math.round(y - (h * k) / 2)).w(Math.round(w * k)).h(Math.round(h * k)).rounded_full().bg(color).opacity(a * o));
 }
-const flicker = (el, seed, motion) => (motion ? el.loop("opacity", { from: 0.78, to: 1, period: 1100 + (seed % 9) * 97 }) : el);
+const flicker = (el, seed, motion) => (motion && q() !== "low" ? el.map((e) => M.loop(e, "opacity", { from: 0.78, to: 1, period: 1100 + (seed % 9) * 97 })) : el);
 
 // ctx: { W, H, S, wallBottom, torches: [{x, y}], fires: [{x, y, r, k}], windows: [{x, y, w, h}], motion }
 export function lightLayer(L, ctx) {
@@ -61,7 +46,60 @@ export function lightLayer(L, ctx) {
   els.push(div().absolute().left(0).top(wallBottom - 10 * S).w(W).h(10 * S).child(shade(180, COLOR.shadow, 0, 0.22)));
   els.push(div().absolute().left(0).top(wallBottom).w(W).h(8 * S).child(shade(180, COLOR.shadow, 0.28, 0)));
   // the room's veil for dawn, dusk and night (light sources are drawn after it, so they cut through)
-  if (L.veilA > 0.01) els.push(div().absolute().left(0).top(0).w(W).h(H).bg(L.veil).opacity(L.veilA));
+  const veilA = L.veilA * (LIGHT_CFG.ambientIntensity / 0.46);
+  if (veilA > 0.01) els.push(div().absolute().left(0).top(0).w(W).h(H).bg(L.veil).opacity(veilA));
+  // night: the views outside stay visible — the moonlit sky and land are drawn again over the room's darkness
+  if (L.sky.stars) for (const r of ctx.windows)
+    if (r.k != null) els.push(image(`mods/stoneage/assets/w-window-${r.k}-nv.png`).absolute().left(r.x).top(r.y).w(r.w).h(r.h).opacity(0.85));
+  // torches: a warm pool on the rock around the flame, a patch on the floor below, a bright core on the flame
+  ctx.torches.forEach((t, i) => {
+    const k = L.torch * LIGHT_CFG.torchIntensity;
+    const g = div().absolute().left(0).top(0).w(W).h(H).children([
+      ...pool(t.x, t.y, 34 * S, COLOR.torch, 0.16 * k),
+      ...floorPool(t.x, wallBottom + 10 * S, 80 * S * LIGHT_CFG.lightRadiusFactor, 14 * S, COLOR.torch, 0.1 * k),
+      ...pool(t.x, t.y, 6 * S, COLOR.torchCore, 0.45),
+    ]);
+    els.push(flicker(g, Math.round(t.x), motion));
+  });
+  // fire: grill embers, the kiln's mouth (stronger when it works hard)
+  for (const f of ctx.fires) {
+    const g = div().absolute().left(0).top(0).w(W).h(H).children([
+      ...pool(f.x, f.y, f.r, COLOR.fire, 0.2 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity),
+      ...floorPool(f.x, f.floor, f.r * 2.4 * LIGHT_CFG.lightRadiusFactor, 12 * S, COLOR.fire, 0.09 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity),
+    ]);
+    els.push(flicker(g, Math.round(f.x) + 3, motion));
+  }
+  // after dark: busy screens glow in their state colour (a soft disc centred on the slate, no box — anything solid
+  // would sit on whoever walks past), and the floor lamp if there is one
+  if (L.dark) {
+    for (const m of ctx.screens ?? [])
+      for (const [r, o] of [[0.85, 0.07], [0.6, 0.09], [0.4, 0.11]])
+        els.push(div().absolute().left(m.x - m.r * r).top(m.y - m.r * r).size(2 * m.r * r).rounded_full().bg(m.color).opacity(o));
+    if (ctx.lamp) {
+      const { x, y } = ctx.lamp;
+      els.push(div().absolute().left(x - 34 * S).top(y - 26 * S).size(68 * S).rounded_full().bg("#ffd98a").opacity(0.16));
+      els.push(div().absolute().left(x - 18 * S).top(y - 12 * S).size(36 * S).rounded_full().bg("#ffe2a0").opacity(0.2));
+    }
+  }
+  return els;
+}
+
+// Behind the people and furniture. ctx: { W, H, S, wallBottom, windows: [{x, y, w, h}], motion }
+// One window-light model: a shaft slanting down-right (sun from the upper left; straight down by moonlight) and a
+// patch on the floor where it lands; by day a few dust motes drift in it.
+export function backLight(L, ctx) {
+  const { W, H, S, wallBottom, motion } = ctx;
+  const els = [];
+  // moonlight: a cool shaft from each window onto the floor
+  if (L.sky.stars) for (const r of ctx.windows) {
+    if (q() === "low") continue;
+    const m = LIGHT_CFG.moonlightIntensity, dx = 20 * S, top = r.y + r.h - 10, bottom = wallBottom + 14 * S, w = r.w - 34;
+    const box = div().absolute().left(Math.round(r.x + 17)).top(Math.round(top)).w(Math.round(w + dx)).h(Math.round(bottom - top));
+    const pw = (w / (w + dx)) * 100, px = (dx / (w + dx)) * 100;
+    const shape = PathBuilder.fill().add_polygon([["0%", "0%"], [`${pw}%`, "0%"], ["100%", "100%"], [`${px}%`, "100%"]], true).build();
+    els.push(box.child(globalThis.window.paint_path(shape, Background.linear_gradient(180, alpha(COLOR.moon, m * 0.55), alpha(COLOR.moon, 0))).absolute().top(0).left(0).size_full()));
+    els.push(...floorPool(r.x + r.w / 2 + dx, bottom + 4 * S, r.w * 0.85, 11 * S, COLOR.moon, m * 0.45));
+  }
   // daylight through the windows: a shaft slanting down-right (sun from the upper left) and a patch on the floor
   if (L.winA > 0.06 && !L.dark) for (const r of ctx.windows) {
     const dx = 26 * S, top = r.y + r.h - 10, bottom = wallBottom + 14 * S, w = r.w - 28;
@@ -71,23 +109,23 @@ export function lightLayer(L, ctx) {
     els.push(box.child(globalThis.window.paint_path(shape, Background.linear_gradient(180, alpha(L.win, L.winA * 1.25), alpha(L.win, 0))).absolute().top(0).left(0).size_full()));
     els.push(...floorPool(r.x + r.w / 2 + dx, bottom + 4 * S, r.w * 0.9, 12 * S, L.win, L.winA * 0.9));
   }
-  // torches: a warm pool on the rock around the flame, a patch on the floor below, a bright core on the flame
-  ctx.torches.forEach((t, i) => {
-    const k = L.torch;
-    const g = div().absolute().left(0).top(0).w(W).h(H).children([
-      ...pool(t.x, t.y, 34 * S, COLOR.torch, 0.16 * k),
-      ...floorPool(t.x, wallBottom + 10 * S, 80 * S, 14 * S, COLOR.torch, 0.1 * k),
-      ...pool(t.x, t.y, 6 * S, COLOR.torchCore, 0.45),
-    ]);
-    els.push(flicker(g, Math.round(t.x), motion));
+  // dust motes in the daylight (still under reduced motion and on low quality)
+  if (L.winA > 0.06 && !L.dark && motion && q() !== "low") ctx.windows.forEach((r, i) => {
+    const top = r.y + r.h, bottom = wallBottom + 14 * S;
+    for (let k = 0; k < 4; k++) {
+      const mx = r.x + r.w * 0.3 + ((i * 37 + k * 23) % Math.max(10, Math.round(r.w * 0.5))) + 8 * S * (k / 4);
+      const my = top + 6 + ((i * 53 + k * 41) % Math.max(10, Math.round(bottom - top - 12)));
+      els.push(div().absolute().left(mx).top(my).size(Math.max(2, S)).rounded_full().bg("#fffbe8")
+        .map((e) => M.loop(e, "opacity", { from: 0.1, to: 0.75, period: 1800 + k * 470 }))
+        .map((e) => M.loop(e, "left", { from: mx - 3 * S, to: mx + 3 * S, period: 5200 + k * 900 }))
+        .map((e) => M.loop(e, "top", { from: my - 2 * S, to: my + 2 * S, period: 4300 + k * 700 })));
+    }
   });
-  // fire: grill embers, the kiln's mouth (stronger when it works hard)
-  for (const f of ctx.fires) {
-    const g = div().absolute().left(0).top(0).w(W).h(H).children([
-      ...pool(f.x, f.y, f.r, COLOR.fire, 0.2 * f.k * (0.6 + L.torch * 0.6)),
-      ...floorPool(f.x, f.floor, f.r * 2.4, 12 * S, COLOR.fire, 0.08 * f.k * (0.6 + L.torch * 0.6)),
-    ]);
-    els.push(flicker(g, Math.round(f.x) + 3, motion));
+  // architectural shadow: the strip's ends fall off into the dark of the cave
+  for (let k = 0; k < 5; k++) {
+    const w = 26 * (5 - k);
+    els.push(div().absolute().left(0).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
+    els.push(div().absolute().left(W - w).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
   }
   return els;
 }

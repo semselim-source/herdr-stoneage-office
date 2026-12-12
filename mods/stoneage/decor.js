@@ -1,9 +1,11 @@
 // The room's fixtures: wall pieces, the door, weather in the windows, seasonal touches.
 // Each function returns elements positioned in the scene's px.
+import * as M from "./motion.js";
 import { div, image } from "gpui-kit";
 import { run } from "herdr";
 import * as A from "./art.js";
 import { t as TX } from "./strings.js";
+import { COLOR } from "./ui.js";
 
 const TRIM = "#8c7a68";
 const TRIM_SHADE = "#5a4a3c";
@@ -79,9 +81,9 @@ function weatherIn(kind, w, h) {
   if (kind === "rain" || kind === "storm") {
     // Streaks that flash at scattered spots (no up-and-down: a loop would make them fly back up).
     const drops = Array.from({ length: 12 }, (_, k) => div().absolute().left(n(k, 4, w - 6)).top(n(k * 5 + 3, 2, h - 9)).w(1).h(7)
-      .bg("#e3eeff").loop("opacity", { from: 0, to: 0.9, period: 420 + (k % 5) * 110 }));
+      .bg("#e3eeff").map((e) => M.loop(e, "opacity", { from: 0, to: 0.9, period: 420 + (k % 5) * 110 })));
     if (kind === "storm") drops.push(div().absolute().left(0).top(0).w(w).h(h).bg("#ffffff")
-      .loop("opacity", { from: 0, to: 0.45, period: 3800, easing: "ease-in" }));
+      .map((e) => M.loop(e, "opacity", { from: 0, to: 0.45, period: 3800, easing: "ease-in" })));
     return drops;
   }
   if (kind === "snow") {
@@ -90,14 +92,14 @@ function weatherIn(kind, w, h) {
       // Flakes drift where they are (a vertical loop would make them fall and then rise again).
       const y = n(k * 3 + 1, 2, h - 5);
       return div().absolute().left(x).top(y).size(3).rounded_full().bg("#ffffff")
-        .loop("left", { from: x - 3, to: x + 3, period: 1400 + (k % 3) * 300 })
-        .loop("top", { from: y - 1.5, to: y + 1.5, period: 2200 + (k % 4) * 300 })
-        .loop("opacity", { from: 0.45, to: 1, period: 1800 + (k % 5) * 260 });
+        .map((e) => M.loop(e, "left", { from: x - 3, to: x + 3, period: 1400 + (k % 3) * 300 }))
+        .map((e) => M.loop(e, "top", { from: y - 1.5, to: y + 1.5, period: 2200 + (k % 4) * 300 }))
+        .map((e) => M.loop(e, "opacity", { from: 0.45, to: 1, period: 1800 + (k % 5) * 260 }));
     });
   }
   if (kind === "clouds") {
     return [0, 1].map((k) => div().absolute().top(8 + k * 16).w(38 - k * 8).h(12).rounded_full().bg(k ? "#eef2f6" : "#ffffff")
-      .loop("left", { from: -40, to: w, period: 26000 + k * 9000, easing: "linear" }));
+      .map((e) => M.loop(e, "left", { from: -40, to: w, period: 26000 + k * 9000, easing: "linear" })));
   }
   if (kind === "fog") return [div().absolute().left(0).top(0).w(w).h(h).bg("#e8eef2").opacity(0.6)];
   return [];
@@ -137,27 +139,35 @@ export function clock(x, y, now) {
     .child(hand(`clock-hh-${two(h)}`))
     .child(hand(`clock-hm-${two(m)}`))
     .child(hand("clock-pin"))
-    .when(ringing, (el) => el.loop("left", { from: x - 1.5, to: x + 1.5, period: 180 }));
+    .when(ringing, (el) => el.map((e) => M.loop(e, "left", { from: x - 1.5, to: x + 1.5, period: 180 })));
 }
 
 // The status board: a grey stone slab with the counts carved into it. Carved look = dark letters with a pale
 // highlight one pixel lower; the row's colour survives only as a small pigment dot in front of it.
-export function whiteboard(x, y, rows) {
+// The status board: a dark slate in a wooden frame, a carved title, one line per count with its status dot.
+// Same materials as every other piece of system information (wood, stone, bone-coloured text).
+// `compact` (short strips): one line of status dots and counts, so the board stays on the wall above the floor.
+// compact: one line of coloured counts; with x == null it is not positioned (the caller places it)
+export function whiteboard(x, y, compact, rows) {
   const W = 150;
-  const carved = (text, color) => div().relative().flex().items_center().gap(5).h(13)
-    .child(div().size(5).rounded_full().bg(color).opacity(0.85))
-    .child(div().relative()
-      .child(div().absolute().left(0).top(1).text_color("#c9c3b8").child(text))
-      .child(div().relative().text_color("#3b3833").child(text)));
-  const chips = [[12, 10, 6], [118, 22, 4], [60, 64, 5], [131, 70, 3], [28, 82, 4]];
+  if (compact) {
+    const shown = rows.filter(([, , show]) => show !== false);
+    return div().map((e) => (x == null ? e : e.absolute().left(x).top(y))).px(4).h(14).rounded(3).bg(COLOR.stoneDark).border_1().border_color(COLOR.woodDark)
+      .flex().items_center().gap(5).text_size(8).font_bold().font_family("Menlo").text_color(COLOR.bone)
+      .children(shown.map(([color, text]) => div().flex().items_center().gap(2)
+        .child(div().size(4).rounded_full().bg(color)).child((text.match(/\S+$/) ?? [""])[0])));
+  }
+  const line = (text, color) => div().flex().items_center().gap(5).h(10)
+    .child(div().size(5).rounded_full().bg(color))
+    .child(div().text_color(COLOR.bone).child(text));
   return div().absolute().left(x).top(y).w(W)
-    .child(div().relative().w(W).p(7).pt(9).bg("#8f8a82").border_3().border_color("#5f5a53").rounded(14)
-      .flex().flex_col().text_size(10).font_bold().font_family("Menlo")
-      .children(chips.map(([cx, cy, r]) => div().absolute().left(cx).top(cy).size(r).rounded_full().bg("#77726a").opacity(0.7)))
-      .child(div().absolute().left(96).top(4).w(1).h(14).bg("#5f5a53").opacity(0.6))
-      .child(div().absolute().left(97).top(17).w(1).h(8).bg("#5f5a53").opacity(0.5))
-      .children(rows.filter(([, , show]) => show !== false).map(([color, text]) => carved(text, color))))
-    // two rope loops hold the slab on wall pegs
+    .child(div().w(W).p(2).rounded(5).bg(COLOR.wood).border_2().border_color(COLOR.woodDark)
+      .child(div().w_full().px(6).pt(2).pb(3).rounded(3).bg(COLOR.stoneDark).border_1().border_color(COLOR.ink)
+        .flex().flex_col().text_size(9).font_bold().font_family("Menlo")
+        .child(div().w_full().flex().justify_center().pb(1).mb(1).border_b_1().border_color(COLOR.stone)
+          .child(div().text_size(8).text_color(COLOR.torchCore).child(TX.statusBoard)))
+        .children(rows.filter(([, , show]) => show !== false).map(([color, text]) => line(text, color)))))
+    // two rope loops hold the board on wall pegs
     .child(div().absolute().left(22).top(-7).w(10).h(10).rounded_full().border_2().border_color("#b98a4a"))
     .child(div().absolute().left(W - 32).top(-7).w(10).h(10).rounded_full().border_2().border_color("#b98a4a"));
 }
@@ -174,11 +184,11 @@ export function incidentSign(x, y, h, days, now) {
     .bg(now ? "#2a0d10" : "#0d1f14").flex().flex_col().items_center().justify_center()
     .child(div().text_size(Math.max(6, 2.2 * S)).font_bold().text_color(ink).child(now ? "ALARM" : "KAZASIZ"))
     .child(div().text_size(Math.max(14, 7 * S)).font_bold().text_color(ink).child(String(now ? 0 : days))
-      .when(now, (el) => el.loop("opacity", { from: 0.3, to: 1, period: 600 })))
+      .when(now, (el) => el.map((e) => M.loop(e, "opacity", { from: 0.3, to: 1, period: 600 }))))
     .child(div().text_size(Math.max(6, 2.2 * S)).font_bold().text_color(ink).child(now ? "!!!" : "GÜN"))
     // a scanline drifting down the glass
     .child(div().absolute().left(0).w_full().h(Math.max(1, S / 2)).bg("#ffffff").opacity(0.12)
-      .loop("top", { from: 0, to: sc.h * S, period: 2600, easing: "linear" }));
+      .map((e) => M.loop(e, "top", { from: 0, to: sc.h * S, period: 2600, easing: "linear" })));
   return div().absolute().left(x).top(y).w(A.w("w-tv")).h(A.h("w-tv"))
     .child(A.still("w-tv", 0, A.h("w-tv")))
     .child(screen);
@@ -194,11 +204,11 @@ function face(who, w, s) {
 export function portrait(x, y, h, who) {
   const inner = Math.min(h - 30, 56);
   return div().absolute().left(x - 6).top(y).w(96).flex().flex_col().items_center().gap(2)
-    .child(div().relative().w(72).h(inner + 8).rounded(6).bg("#f3cd6a").border_2().border_color("#cf9f3c")
+    .child(div().relative().w(72).h(inner + 8).rounded(4).bg(COLOR.woodLight).border_2().border_color(COLOR.woodDark)
       .child(div().absolute().left(4).top(4).w(60).h(inner - 4).rounded(3).overflow_hidden().bg("#bfe6f7")
         .child(who ? face(who.who, 60, 2) : div().size_full().flex().items_center().justify_center().text_size(18).text_color("#ffffff").child("?")))
       .child(A.still("t-star", 72 - A.w("t-star") + 5, A.h("t-star") - 6)))
-    .child(div().w(96).py(1).rounded(4).bg("#f6d98a").border_1().border_color("#d9b45a").flex().flex_col().items_center().text_color("#6b4a1e")
+    .child(div().w(96).py(1).rounded(2).bg(COLOR.wood).border_1().border_color(COLOR.woodDark).flex().flex_col().items_center().text_color(COLOR.bone)
       .child(div().text_size(7).font_bold().child(TX.employeeOfMonth))
       .child(div().max_w(90).truncate().text_size(8).child(who?.name ?? "vacant")));
 }
@@ -213,11 +223,11 @@ export function videoWall(x, y, h, remotes) {
       .border_2().border_color(ring[st] ?? ring.idle).cursor_pointer().tooltip(r.title)
       .on_click(() => run("pane.focus", { pane: r.pane }))
       .child(div().absolute().left(0).top(0).w(44).h(60).child(face(r.who, 44, 1.5))
-        .when(st === "working", (el) => el.loop("top", { from: 0, to: -2, period: 320 })))
+        .when(st === "working", (el) => el.map((e) => M.loop(e, "top", { from: 0, to: -2, period: 320 }))))
       .when(st === "idle", (el) => el.child(div().absolute().left(0).top(0).size_full().bg("#2a2440").opacity(0.45))
-        .child(div().absolute().right(3).top(1).text_size(8).font_bold().text_color("#e4dcff").frames(["z", "zZ", "zZz"], 900)))
+        .child(div().absolute().right(3).top(1).text_size(8).font_bold().text_color("#e4dcff").map((e) => M.frames(e, ["z", "zZ", "zZz"], 900))))
       .when(st === "blocked", (el) => el.child(div().absolute().right(2).top(1).px(3).rounded(3).bg("#e05252")
-        .text_size(9).font_bold().text_color("#ffffff").child("!").loop("opacity", { from: 0.4, to: 1, period: 600 })))
+        .text_size(9).font_bold().text_color("#ffffff").child("!").map((e) => M.loop(e, "opacity", { from: 0.4, to: 1, period: 600 }))))
       .when(st === "done", (el) => el.child(div().absolute().right(2).top(1).px(3).rounded(3).bg("#2f9a50")
         .text_size(9).font_bold().text_color("#ffffff").child("✓")))
       .child(div().absolute().left(0).bottom(0).w_full().h(10).bg("#3b3350cc").px(2).flex().items_center()
@@ -226,15 +236,20 @@ export function videoWall(x, y, h, remotes) {
   const machines = [...new Set(remotes.map((r) => r.machine))].join(", ");
   return div().absolute().left(x).top(y).p(4).bg("#4a3f5c").rounded(8).border_2().border_color("#6b5d80").flex().flex_col().gap(3)
     .child(div().flex().items_center().gap(4).max_w(48 * 3 + 6).text_size(8).font_bold()
-      .child(div().size(5).flex_none().rounded_full().bg("#ff8a8a").loop("opacity", { from: 0.3, to: 1, period: 1200 }))
+      .child(div().size(5).flex_none().rounded_full().bg("#ff8a8a").map((e) => M.loop(e, "opacity", { from: 0.3, to: 1, period: 1200 })))
       .child(div().truncate().text_color("#efe8ff").child(`REMOTE · ${machines}`)))
     .child(div().flex().flex_wrap().gap(3).max_w(48 * 3 + 6).max_h(h - 22).overflow_hidden().children(remotes.slice(0, 6).map(tile)));
 }
 
 // The way in and out, on the back wall. Open while someone passes through.
 // `lit`: the torch beside the door burns (dusk, night, dawn); by day the "-day" sprites show it unlit.
+// The door is always drawn from the same stones (the "-day" sprites, whose torch is unlit); when the room is dark
+// the burning wall torch is hung over that unlit torch, so day and night differ only by the flame, never by the
+// stone pattern. Torch spot in the door sprite (sprite px, from art-src/door_day.sh): centre x 38, bracket foot
+// 34.25 from the top, drawn at 40/52 of the wall torch's scale.
+const DOOR_TORCH = { cx: 38, foot: 34.25, k: 40 / 52 };
 export function door(x, base, open, lit = true) {
-  const day = !lit && A.SIZE["door-day"] ? "-day" : "";
+  const day = A.SIZE["door-day"] ? "-day" : "";
   const S = A.S;
   const w = A.w("door"), h = A.h("door");
   // the sign never rises into the buttons at the top-left corner (short strips): it slides down over the lintel
@@ -251,8 +266,10 @@ export function door(x, base, open, lit = true) {
     // Closed: the hide curtain hangs down. Open (someone walking in or out): the curtain is pulled aside and tied
     // back, showing the dark passage; it gives a little sway while it is open.
     .child(open && A.SIZE["door-open"]
-      ? A.still(`door-open${day}`, 0, h).loop("left", { from: -0.6, to: 0.6, period: 420 })
-      : A.still(`door${day}`, 0, h));
+      ? A.still(`door-open${day}`, 0, h)
+      : A.still(`door${day}`, 0, h))
+    .when(lit && Boolean(day) && Boolean(A.SIZE["w-torch"]), (el) => el.child(
+      A.still("w-torch", (DOOR_TORCH.cx - (A.SIZE["w-torch"][0] * DOOR_TORCH.k) / 2) * S, DOOR_TORCH.foot * S, S * DOOR_TORCH.k)));
 }
 
 // Season garland along the top: shells, bones, beads and leaves on a fibre rope (tile "w-garland").
@@ -271,8 +288,8 @@ export function banner(W, y, text, bg) {
 // A spinning red light over the desk, and the whole room washed red in time.
 export function alarm(W, H, x) {
   return [
-    div().absolute().left(0).top(0).w(W).h(H).bg("#ff2a2a").loop("opacity", { from: 0, to: 0.13, period: 900 }),
-    div().absolute().left(x - 40).top(0).w(80).h(30).rounded_full().bg("#ff5a5a").loop("opacity", { from: 0, to: 0.35, period: 450 }),
-    A.still("t-siren", x - A.w("t-siren") / 2, A.h("t-siren")).loop("opacity", { from: 0.55, to: 1, period: 450 }),
+    div().absolute().left(0).top(0).w(W).h(H).bg("#ff2a2a").map((e) => M.loop(e, "opacity", { from: 0, to: 0.13, period: 900 })),
+    div().absolute().left(x - 40).top(0).w(80).h(30).rounded_full().bg("#ff5a5a").map((e) => M.loop(e, "opacity", { from: 0, to: 0.35, period: 450 })),
+    A.still("t-siren", x - A.w("t-siren") / 2, A.h("t-siren")).map((e) => M.loop(e, "opacity", { from: 0.55, to: 1, period: 450 })),
   ];
 }

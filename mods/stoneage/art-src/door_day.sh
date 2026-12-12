@@ -29,4 +29,15 @@ for n in door door-open; do
     rm -rf "$T"
   fi
 done
+# The open door shares the closed door's stones: only the doorway (an arch polygon, sprite px below) is taken from
+# the open sprite, its interior widened 92 -> 104 file px to cover the closed curtain's whole width. Without this the
+# frame's stones jump every time the door opens (the two generated images have different masonry).
+T=$(mktemp -d)
+P="8,58 8,17 9,16 10,15 11,14 13,13 21,13 24,14 26,15 28,16 30,17 32,18 33,19 33,58"
+PF=$(echo $P | awk '{for(i=1;i<=NF;i++){split($i,a,",");printf "%d,%d ", a[1]*4, a[2]*4}}')
+magick -size 184x236 xc:black -fill white -draw "polygon $PF" "$T/mask.png"
+magick "$A/door-open-day.png" -crop 92x236+32+0 +repage -filter point -resize 104x236\! "$T/inner.png"
+magick "$A/door-open-day.png" "$T/inner.png" -geometry +32+0 -compose copy -composite "$T/wide.png"
+magick "$A/door-day.png" \( "$T/wide.png" "$T/mask.png" -alpha off -compose copy_opacity -composite \) -compose over -composite "$A/door-open-day.png"
+rm -rf "$T"
 echo ok

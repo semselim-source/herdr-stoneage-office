@@ -2,7 +2,7 @@
 // SIZE: stills, [w, h]. ANIM: loops, [w, h, dx, dy] from the point between the feet.
 // CAST: the coworkers. LIVE: props that are animations (.webp) rather than stills (.png).
 export const CAST = ["sef", "kodcu", "yerli", "kaya", "cakil"];
-export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-half", "counter-little", "counter-raw", "fishtank", "floorlamp", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "w-torch"];
+export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-half", "counter-little", "counter-raw", "fishtank", "floorlamp", "hearth", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "w-torch"];
 export const SIZE = {
   "p-sef": [37, 52],
   "p-kodcu": [26, 52],
@@ -118,6 +118,19 @@ export const SIZE = {
   "w-torch-off": [8, 13],
   "door-day": [46, 59],
   "door-open-day": [46, 59],
+  "w-beam": [74, 9],
+  "w-vines1": [23, 34],
+  "w-vines2": [28, 24],
+  "w-banner": [19, 34],
+  "w-shelf-books": [46, 18],
+  "w-shelf-potions": [46, 17],
+  "rug-red": [58, 39],
+  "rug-rust": [58, 32],
+  "t-clutter-books": [15, 13],
+  "t-clutter-star": [15, 14],
+  "hearth": [42, 39],
+  "w-banner-hand": [19, 34],
+  "w-banner-sun": [19, 34],
   "arcade": [38, 56],
   "armchair": [40, 39],
   "bonsai": [35, 42],

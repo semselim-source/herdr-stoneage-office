@@ -3,6 +3,7 @@
 // pictures are, how big they are, and how the pieces of a desk fit together.
 import { div, image } from "gpui-kit";
 import { SIZE, ANIM, CAST, LIVE } from "./sprites.js";
+import { MOTION } from "./motion.js";
 
 export { SIZE, CAST, ANIM };
 
@@ -12,6 +13,8 @@ export let S = 2;
 export const setScale = (p) => { P = p; S = p / 2; };
 
 const file = (name, ext) => `mods/stoneage/assets/${name}.${ext}`;
+// an animated sprite: its WebP, or under reduced motion its first frame (assets/still/, made by art-src/stills.sh)
+export const anim = (name) => (MOTION.reduced ? `mods/stoneage/assets/still/${name}.png` : file(name, "webp"));
 
 // Size of a still in px.
 export const w = (name, s = S) => SIZE[name][0] * s;
@@ -21,13 +24,13 @@ export const h = (name, s = S) => SIZE[name][1] * s;
 export function still(name, x, bottom, s = S) {
   const [sw, sh] = SIZE[name] ?? SIZE[name.slice(0, -2)];
   // snapped to whole screen px so a sprite never sits on half a pixel (soft edges, shimmer when the scene shifts)
-  return image(file(name, LIVE.includes(name) ? "webp" : "png")).absolute().left(Math.round(x)).top(Math.round(bottom - sh * s)).w(sw * s).h(sh * s);
+  return image(LIVE.includes(name) ? anim(name) : file(name, "png")).absolute().left(Math.round(x)).top(Math.round(bottom - sh * s)).w(sw * s).h(sh * s);
 }
 
 // A looping animation, the point between its feet at (x, y).
 export function clip(name, x, y, s = S) {
   const [cw, ch, dx, dy] = ANIM[name];
-  return image(file(name, "webp")).absolute().left(Math.round(x + dx * s)).top(Math.round(y + dy * s)).w(cw * s).h(ch * s);
+  return image(anim(name)).absolute().left(Math.round(x + dx * s)).top(Math.round(y + dy * s)).w(cw * s).h(ch * s);
 }
 
 // Everyone is drawn in a box this big (sprite px), standing on the middle of its bottom edge.

@@ -4,7 +4,7 @@
 set -u
 H=$1; OUT=$2
 M="$HOME/.config/herdr-app/mods/stoneage/main.js"
-B=$(mktemp); cp "$M" "$B"
+. "$(dirname "$0")/qa-guard.sh"; qa_guard_begin   # lock, backup, restore on ANY exit (Ctrl+C too)
 python3 - "$M" "$H" <<'EOF'
 import sys
 p, h = sys.argv[1], sys.argv[2]
@@ -15,8 +15,7 @@ open(p, "w").write(s)
 EOF
 sleep 6
 herdr-app shot "$OUT" >/dev/null 2>&1
-cp "$B" "$M"; rm -f "$B"
-grep -c "TEMP-QA" "$M" >/dev/null && echo "WARNING: TEMP-QA left in main.js"
+qa_restore   # (restored now; the exit trap would do it too)
 W=$(magick identify -format %w "$OUT"); HH=$(magick identify -format %h "$OUT")
 # the office strip: below the tab bar, about the top quarter of the window
 magick "$OUT" -crop $((W*93/100))x$((HH*27/100))+$((W*7/100))+$((HH*2/100)) +repage "${OUT%.png}-strip.png"

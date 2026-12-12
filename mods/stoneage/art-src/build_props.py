@@ -74,6 +74,19 @@ PROPS = {
     "t-bonetoy": ("bonetoy.png", "w", 13),
     "t-bell": ("conch.png", "w", 12),
     "w-torch": ("walltorch.gif", "h", 24),
+    # cozy cave furnishing (2026-12-12): ceiling beam, hanging vines, banner, wall shelves, desk rugs, desk clutter, hearth
+    "w-beam": ("beam.png", "h", 9),
+    "w-vines1": ("vines1.png", "h", 34),
+    "w-vines2": ("vines2.png", "h", 24),
+    "w-banner-hand": ("banner-hand.png", "h", 34),   # cave-painting hand print (the tusk+axe banner read as hammer & sickle)
+    "w-banner-sun": ("banner-sun.png", "h", 34),     # spiral sun
+    "w-shelf-books": ("shelf-books.png", "w", 46),
+    "w-shelf-potions": ("shelf-potions.png", "w", 46),
+    "rug-red": ("rug-red.png", "w", 58),
+    "rug-rust": ("rug-rust.png", "w", 58),
+    "t-clutter-books": ("clutter-books.png", "w", 15),
+    "t-clutter-star": ("clutter-star.png", "w", 15),
+    "hearth": ("hearth.gif", "w", 42),
     "w-torch-off": ("walltorch-off.png", "w", 8),  # unlit by day: same width as the lit torch, so the same scale
     "m-tulpar-busy": ("m-tulpar-busy.gif", "h", 60),
     "m-tulpar-idle": ("m-tulpar-idle.gif", "h", 60),
@@ -159,12 +172,15 @@ def pet(name, src, px, mirror):
 
 def main():
     sizes = json.load(open(os.path.join(HERE, "sizes.json")))
-    for name, (src, px) in PET.items():
+    # ONLY=name,name builds just those props (and no animals): a quick rebuild after changing one piece of art
+    only = set(filter(None, os.environ.get("ONLY", "").split(",")))
+    for name, (src, px) in (PET.items() if not only else []):
         if os.path.exists(os.path.join(HERE, src)):
             for m in (False, True):
                 sizes["ANIM"][name + ("-l" if m else "")] = pet(name, src, px, m)
     live = set(sizes.get("LIVE", []))
     for name, (src, axis, px) in PROPS.items():
+        if only and name not in only: continue
         if not os.path.exists(os.path.join(HERE, src)):
             print("skip (no source yet):", name); continue
         sizes["SIZE"][name], is_anim = build(name, src, axis, px)

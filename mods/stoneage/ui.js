@@ -39,8 +39,8 @@ export function contactShadow(x, base, w, S) {
   const h = Math.max(4 * S, Math.min(8 * S, Math.round(w * 0.2)));
   const core = Math.round(w * 0.62);
   return [
-    div().absolute().left(Math.round(x)).top(Math.round(base - h * 0.55)).w(Math.round(w)).h(h).rounded_full().bg(COLOR.shadow).opacity(0.22),
-    div().absolute().left(Math.round(x + (w - core) / 2)).top(Math.round(base - h * 0.3)).w(core).h(Math.round(h * 0.55)).rounded_full().bg(COLOR.shadow).opacity(0.2),
+    div().absolute().left(Math.round(x)).top(Math.round(base - h * 0.55)).w(Math.round(w)).h(h).rounded_full().bg(COLOR.shadow).opacity(LIGHT_CFG.contactShadowOpacity * 0.6),
+    div().absolute().left(Math.round(x + (w - core) / 2)).top(Math.round(base - h * 0.3)).w(core).h(Math.round(h * 0.55)).rounded_full().bg(COLOR.shadow).opacity(LIGHT_CFG.contactShadowOpacity * 0.55),
   ];
 }
 
@@ -58,7 +58,8 @@ export function plank(focused) {
 // Stone tablet caption (machines): name carved on top, the reading below in its state colour.
 // `pips`: one small glowing stone per loaded model (up to 4), beside the name. No `reading` (narrow strips):
 // a one-line tablet, the state shown by the dot alone.
-export function tablet(title, reading, level, pips = 0) {
+// `gauge` (0..1 or null): a thin bar under the reading, filled to the machine's real GPU load (no bar when unknown).
+export function tablet(title, reading, level, pips = 0, gauge = null) {
   return div().px(4).py(1).rounded(3).bg(COLOR.stoneDark).border_1().border_color(COLOR.stone)
     .flex().flex_col().items_center()
     .child(div().flex().items_center().gap(2)
@@ -67,7 +68,9 @@ export function tablet(title, reading, level, pips = 0) {
       .when(!reading, (el) => el.child(div().size(5).rounded_full().bg(LEVEL[level] ?? LEVEL.unknown))))
     .when(Boolean(reading), (el) => el.child(div().flex().items_center().gap(3)
       .child(div().size(5).rounded_full().bg(LEVEL[level] ?? LEVEL.unknown))
-      .child(div().text_size(TYPE.small).text_color(LEVEL[level] ?? LEVEL.unknown).whitespace_nowrap().child(reading))));
+      .child(div().text_size(TYPE.small).text_color(LEVEL[level] ?? LEVEL.unknown).whitespace_nowrap().child(reading))))
+    .when(gauge != null && Boolean(reading), (el) => el.child(div().w_full().h(3).mt(1).rounded(1).bg(COLOR.ink)
+      .child(div().h_full().rounded(1).w(`${Math.round(Math.max(0, Math.min(1, gauge)) * 100)}%`).bg(LEVEL[level] ?? LEVEL.active))));
 }
 
 // Parchment speech bubble (dialogue): warm paper, dark ink, a slightly squared, hand-cut corner.
@@ -84,14 +87,18 @@ export function leatherButton() {
 
 // ── Reduced motion ───────────────────────────────────────────────────────────────────────────────────────────
 // gpui-kit cannot tell us the OS "reduce motion" setting, so the office has its own switch (the 🐢 button). While
-// it is on, every decorative loop (flicker, smoke, code bars, pulsing bubbles) is skipped at the source: `.loop()`
-// leaves the element still at its resting look. Walking (transitions) is not a loop and keeps working.
-export const MOTION = { reduced: false };
-import { image as _image } from "gpui-kit";
-for (const proto of new Set([Object.getPrototypeOf(div()), Object.getPrototypeOf(_image("x"))])) {
-  const loop = proto?.loop;
-  if (typeof loop === "function" && !proto.__stoneageLoop) {
-    proto.__stoneageLoop = loop;
-    proto.loop = function (property, policy) { return MOTION.reduced ? this : loop.call(this, property, policy); };
-  }
-}
+// it is on, every decorative loop, text cycle and animated sprite rests (see motion.js). Walking keeps working.
+export { MOTION } from "./motion.js"; // (the policy lives in motion.js; nothing patches gpui-kit any more)
+
+// ── Light settings (owner's values, 2026-12-12) ──────────────────────────────────────────────────────────────
+//   ambientIntensity    how dark the room gets at night (veil opacity at full night)
+//   torchIntensity      strength of torch and fire light
+//   lightRadiusFactor   size of light pools
+//   moonlightIntensity  cool light through the windows at night
+//   contactShadowOpacity  the shadow under everything standing on the floor
+export const LIGHT_CFG = { ambientIntensity: 0.38, torchIntensity: 0.85, lightRadiusFactor: 0.95, moonlightIntensity: 0.25, contactShadowOpacity: 0.35 };
+
+// Quality modes (the ⚙ button, shared "stoneage.quality"): low = no flicker, no moonlight shafts, no outdoor life,
+// fewer droplets and light rings; balanced = default; high = more rings, wider halos.
+export const QUALITY = { mode: "balanced" };
+export const q = () => QUALITY.mode;

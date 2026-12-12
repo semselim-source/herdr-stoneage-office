@@ -60,11 +60,18 @@ with tempfile.TemporaryDirectory() as t:
             else:
                 cmd = ["magick", pano, "-crop", f"{sw}x{sh}+{x}+{top}", "+repage", "-resize", f"{fw}x{fh}!"]
             if night:
-                cmd += ["-modulate", "32,55,100", "-fill", "#10163a", "-colorize", "55%"]
+                # moonlit, not black: the land stays readable in a cool blue, the sky darker, stars on top
+                cmd += ["-modulate", "58,62,100", "-fill", "#1c2c5e", "-colorize", "36%",
+                        "(", "+clone", "-fill", "#0c1230", "-colorize", "100%", "-size", f"{fw}x{fh}", "gradient:white-black",
+                        "-compose", "copy_opacity", "-composite", "-channel", "A", "-evaluate", "multiply", "0.45", "+channel", ")",
+                        "-compose", "over", "-composite"]
                 for sx, sy in [(0.18, 0.16), (0.42, 0.10), (0.63, 0.22), (0.8, 0.13), (0.3, 0.28)]:
                     cmd += ["-fill", "#fff7d6", "-draw", f"rectangle {int(sx*fw)},{int(sy*fh)} {int(sx*fw)+3},{int(sy*fh)+3}"]
             run(*cmd, seg)
             out = os.path.join(A, f"w-window-{k}{'-n' if night else ''}.png")
             run("magick", seg, hole, "-alpha", "off", "-compose", "CopyOpacity", "-composite",
                 frame, "-compose", "Over", "-composite", out)
+            if night:  # the moonlit view alone (no rock rim), drawn over the room's night veil so it stays readable
+                run("magick", seg, hole, "-alpha", "off", "-compose", "CopyOpacity", "-composite",
+                    os.path.join(A, f"w-window-{k}-nv.png"))
 print("ok", fw, fh, "slices", N)

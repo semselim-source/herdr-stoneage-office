@@ -6,18 +6,24 @@
 // Three finishes in five minutes and it is feast time: everyone tears a leg off the roast at the hearth. A cat lives here. Lights go down after
 // dark, the windows show the real weather, and the office decorates for the season.
 // Hover anyone to see what they're working on; click them to go to their terminal.
-import { View, div, svg, image } from "gpui-kit";
+import * as M from "./motion.js";
+import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { agents, terminals, spaces, panes, shared, setShared, openOverlay, run, setAgentOrder, exec, checking, home } from "herdr";
 import * as A from "./art.js";
 import * as D from "./decor.js";
-import { Floor } from "./nav.js";
+import { Floor, reached } from "./nav.js";
+import { IrcLog } from "./irclog.js";
+import * as RPS from "./rps.js";
+import { Seats, seatId } from "./seats.js";
+import { depthSort, nextCrossing } from "./depth.js";
 import * as T from "./talk.js";
 import * as P from "./pokes.js";
 import { readPulse } from "./telemetry.js";
 import { t as TX } from "./strings.js";
 import * as U from "./ui.js";
-import { dayLight, lightLayer } from "./light.js";
+import { dayLight, lightLayer, backLight } from "./light.js";
 import { SLICES } from "./windows.js";
+import { planZones, minWidth } from "./layout.js";
 
 // Real weather in the windows. Off by default: it sends your IP address to ipapi.co for a
 // rough location, then asks Open-Meteo for the current conditions there.
@@ -30,6 +36,7 @@ const WALK_SPEED = 0.16; // px per ms
 // the social area takes its room. See RECIPE.md for the JSON it expects.
 const PULSE = "SAKRU-AI-LAB/scripts/lab-pulse.sh";
 const MACHINES = ["m-tulpar", "m-tengri", "m-tamga"];
+const TIME_MODES = ["auto", "morning", "day", "sunset", "night"];
 // Places in the world outside (art-src/world.png, fractions of the image): the lake creature's spot on the water,
 // where the pterosaur flock glides (left of the volcano's smoke). Both are far away, so drawn at half / 60 % scale.
 const WORLD = { lake: { x: 0.47, y: 0.665 }, flock: { x: 0.53, y: 0.27 } };
@@ -50,11 +57,16 @@ const BIRD_PERIOD = 42000;
 const ROAST = ["counter", "counter-half", "counter-little", "counter-bones"];
 const GRAD_BOW = 2500;
 const COUCH_SEATS = 2;
-const MIN_DESKS = 6;
+const MIN_DESKS = 4;
 // 2.5D side-profile desk unit, in sprite px: the stool (with whoever sits on it) on the left, the desk on the right.
 const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 45, surface: 22, screen: [18, 4, 10, 10] };
+// The two middle desks of every four face the other way (stool on the right, the sitter facing left), so the
+// coworkers in the middle face each other. Everything placed in a desk unit goes through `mirrorX` for those.
+const mirrored = (i) => i % 4 === 1 || i % 4 === 2;
+// x (sprite px from the unit's left) of something `w` sprite px wide, flipped inside the unit for mirrored desks
+const mirrorX = (i, x, w = 0) => (mirrored(i) ? D2.unit - x - w : x);
 // Floor zones across the strip (fractions of the width): entrance, agents, social corner, machine room.
-const ZONES = { entrance: 0.10, agents: 0.45, social: 0.27, machines: 0.18 };
+const ZONES = { entrance: 0.13, agents: 0.42, social: 0.27, machines: 0.18 };
 const FRONT_ROW = 6;
 const DAY = 86400000;
 const CHAT = ["…", "🍖", "lgtm", "ateş?", "🦴", "ship it", "harika", "brb", "taş > kağıt", "🎉", "su?", "hmm", "🦕", "yont!"];
@@ -190,7 +202,8 @@ export default class Office extends View {
       cx.timer.every(30000, (cx) => watch(cx));
     }
     // #ofis: the coworkers' mIRC-style channel (talk.js). Cosmetic only: pre-written lines, no model, no actions.
-    this.irc = [];
+    this.ircLog = new IrcLog(150); // (unread = a line newer than the last one read: see irclog.js)
+    this.irc = this.ircLog.lines;
     this.saying = {}; // character -> { text, until }
     if (!checking()) {
       cx.timer.every(26000, (cx) => {
@@ -212,7 +225,7 @@ export default class Office extends View {
         }
       });
       // The bird stretches its wings now and then: one lap of the room.
-      cx.timer.every(150000, (cx) => { if (Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } });
+      cx.timer.every(150000, (cx) => { if (!this.reducedMotion && Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } }); // (decoration: none under reduced motion)
       // The calf gets bored: water up, aim at the pterodactyl.
       cx.timer.every(60000, (cx) => {
         if (!this.mTask && !this.birdGoneToday() && Math.random() < 0.35) { this.mTask = { kind: "bird", phase: "toJar" }; cx.notify(); }
@@ -324,13 +337,26 @@ export default class Office extends View {
     const now = Date.now();
     let at = this.at[key];
     const waitOver = at?.waitUntil && now >= at.waitUntil;
-    if (at && at.spot === spot && at.gx === x && at.gy === y && !waitOver) return this.leg(at, now, cx);
+    // Requested destination (gx, gy) vs actual one (ex, ey): `alt` while the walker had to stop somewhere else (the
+    // seat was taken, the way in blocked). Someone on an alternate spot keeps trying for the real one every 1.5 s.
+    const retryAlt = at?.alt && now >= at.until && now - (at.altTry ?? 0) > 1500;
+    if (at && at.spot === spot && at.gx === x && at.gy === y && !waitOver && !retryAlt) return this.leg(at, now, cx);
+    if (retryAlt) at.altTry = now;
     const F = this.floor;
     const others = this.others(key, now);
+    // Seat reservation: a goal inside a piece of furniture is a seat; it is claimed before setting off, and while
+    // somebody else holds it this walker waits (never two heading for one seat). Anywhere else releases its seat.
+    this.seats ??= new Seats();
+    const seat = F && !hop && F.rects.some((r) => x >= r.x0 && x <= r.x1 && F.clampY(y) >= r.y0 && F.clampY(y) <= r.y1) ? seatId(x, F.clampY(y)) : null;
+    const mine = seat ? this.seats.claim(seat, key) : (this.seats.release(key), true);
     if (!at && !start) {
-      // Appearing in place (first draw): still on a spot of its own.
-      const end = hop ?? (F ? F.freeSpot({ x, y }, others.taken) ?? { x, y } : { x, y });
-      at = this.at[key] = { spot, gx: x, gy: y, hop, pts: [{ x: end.x, y: end.y, t: 0, top: Boolean(hop) }], until: 0, face: 1 };
+      // Appearing in place (first draw): on its own spot if it is free, else on the nearest open floor beside it
+      // (never on top of somebody, never inside furniture it does not own), marked as not there yet.
+      const want = { x, y };
+      // (a seat held by someone else: beside it, as not there yet)
+      const end = hop ?? (F ? (mine ? F.freeSpot(want, others.taken) : null) ?? F.openSpotNear(want, others.taken) ?? want : want);
+      const alt = !hop && Math.hypot(end.x - x, end.y - y) > 2;
+      at = this.at[key] = { spot, gx: x, gy: y, ex: end.x, ey: end.y, hop, pts: [{ x: end.x, y: end.y, t: 0, top: Boolean(hop) }], until: 0, face: 1, alt };
       return this.leg(at, now, cx);
     }
     const fresh = !at;
@@ -350,11 +376,19 @@ export default class Office extends View {
     try {
       if (F) {
         // Rule: nobody walks through anybody, and nobody ends up standing inside someone else.
+        if (!mine) throw new Error("seat held by someone else"); // wait (and settle beside it after a few tries)
         goal = hop ? goal : F.freeSpot({ x, y: F.clampY(y) }, others.taken);
         if (!goal) throw new Error("no free spot");
         pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still);
       }
     } catch { pts = null; }
+    if (F && !pts && F.fail === "busy" && at) {
+      // Not this walker's failure: the frame's planning budget went to walkers planned before it. Try again in the
+      // next frames without counting a failed attempt (counted failures send it to an alternative spot).
+      at.waitUntil = now + 120; at.gx = x; at.gy = y; at.spot = spot;
+      cx.timer.after(140, (cx) => cx.notify());
+      return this.leg(at, now, cx);
+    }
     if (F && !pts) {
       // No free way right now: stay put and try again shortly. Animals near the goal make way; after a few tries
       // the walker settles for the nearest open floor beside the goal (never through anybody).
@@ -382,7 +416,7 @@ export default class Office extends View {
     const all = [...lead, ...pts];
     const endPt = pts[pts.length - 1 - (hop ? 1 : 0)];
     at = this.at[key] = { spot, gx: x, gy: y, ex: endPt.x, ey: endPt.y, hop, pts: all, until: all[all.length - 1].t, face: at?.face ?? 1,
-      hiddenUntil: fresh ? t0 : 0 };
+      hiddenUntil: fresh ? t0 : 0, alt: !hop && Math.hypot(endPt.x - x, endPt.y - y) > 2 };
     if (spot === "door" || fresh) this.doorUntil = Math.max(this.doorUntil ?? 0, fresh ? t0 + 1800 : at.until);
     if (F && !hop) this.yieldTo(key, endPt, at.until, now, cx);
     return this.leg(at, now, cx);
@@ -443,6 +477,12 @@ export default class Office extends View {
       at.armed = b.t;
       cx.timer.after(b.t - now + 15, (cx) => cx.notify());
     }
+    // crossing another thing's depth mid-leg (behind a desk → in front of it): redraw right then, so the draw order
+    // follows the walker instead of waiting for the leg's end (one pending wake per leg)
+    if (i > 0 && now < b.t && this.depthLines?.length) {
+      const tc = nextCrossing(a.y, b.y, a.t, b.t, now + 20, this.depthLines);
+      if (tc != null && at.depthWake !== tc) { at.depthWake = tc; cx.timer.after(Math.max(16, tc - now + 16), (cx) => cx.notify()); }
+    }
     return at;
   }
 
@@ -453,9 +493,10 @@ export default class Office extends View {
     const padX = 5 * S, padY = 2 * S;
     const put = (x, w, base, depth, shadow) => F.put(x, w, base, depth, padX, padY, shadow);
     // A desk unit: stool + desk, about 11 sprite px deep.
-    for (let i = 0; i < deskCount; i++) {
+    for (const i of g.deskIdx) {
       const d = g.deskPos(i);
-      put(d.x + (D2.seat - 7) * S, (D2.deskX + D2.w - D2.seat + 7) * S, d.y, 11 * S);
+      const uw = D2.deskX + D2.w - D2.seat + 7;
+      put(d.x + mirrorX(i, D2.seat - 7, uw) * S, uw * S, d.y, 11 * S);
     }
     const at = g.at;
     const prop = (key, w, depth) => { if (at[key] != null) put(at[key], w, g.base[key], depth); };
@@ -468,6 +509,7 @@ export default class Office extends View {
     prop("plantL", A.w("fig") * 0.45, 5 * S); // footprint = the pot (the fronds are high above)
     if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, 5 * S);
     prop("umbrellas", A.w("umbrellas"), 4 * S);
+    if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), 9 * S);
     if (this.machinesOn) for (const m of MACHINES) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), 10 * S);
     for (const a of here) {
       const n = Math.min(3, descendants(all, a.address).length);
@@ -493,23 +535,32 @@ export default class Office extends View {
     const wallBase = wallBottom + 2 * P; // where things against the back wall stand
     const backY = wallBottom + Math.round(depth * 0.45); // the back row's feet
     const midY = Math.round((backY + floorY) / 2);
-    const zx = (k) => Math.round(W * k);
-    // without a machine corner the social area runs to the right wall
-    const Z = this.machinesOn ? ZONES : { ...ZONES, social: ZONES.social + ZONES.machines, machines: 0 };
-    const xA = zx(Z.entrance), xS = zx(Z.entrance + Z.agents), xM = zx(Z.entrance + Z.agents + Z.social);
+    // Zones from constraints (layout.js): never past the strip's edges; desks paged when they cannot all fit.
     const cols = Math.max(deskCount, MIN_DESKS);
-    const colW = (xS - xA) / cols;
+    const widest = (m) => Math.max(...Object.keys(A.SIZE).filter((k) => k.startsWith(`${m}-`) && !k.endsWith("-l")).map((k) => A.SIZE[k][0])) * S;
+    const plan = planZones({ W, S, cols, machinesOn: this.machinesOn, unit: D2.unit, door: A.w("door"),
+      hearth: A.SIZE["hearth"] ? A.w("hearth") : 0, plantPot: A.w("fig") * 0.45, couch: A.w("couch-lavender"),
+      social: A.w("couch-lavender") + A.w("counter") + A.w("cooler") + A.w("cattree") + (A.SIZE["t-dinonest"] ? A.w("t-dinonest") : 0) + 40 * S,
+      machineWidths: MACHINES.map(widest), tabletW: 70, labelW: 62 });
+    const { xA, xS, xM, colW, perPage, pages, compact } = plan;
     const unitW = D2.unit * S;
-    const deskPos = (i) => ({ x: Math.round(xA + (i + 0.5) * colW - unitW / 2), y: i % 2 === 0 ? backY : floorY, back: i % 2 === 0 });
-    const seat = (i) => { const d = deskPos(i); return { x: d.x + D2.seat * S, y: d.y }; };
-    const deskRect = (i) => { const d = deskPos(i); return { left: d.x + D2.deskX * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
+    const page = Math.max(0, Math.min(pages - 1, this.deskPage ?? 0));
+    this.deskPage = page;
+    const pageStart = page * perPage, deskIdx = Array.from({ length: Math.min(perPage, cols - pageStart) }, (_, j) => pageStart + j);
+    // the page's desks are centred in the agents zone
+    const span = (deskIdx.length - 1) * colW + unitW, x0d = xA + (xS - xA - span) / 2;
+    const deskPos = (i) => ({ x: Math.round(x0d + (i - pageStart) * colW), y: i % 2 === 0 ? backY : floorY, back: i % 2 === 0 });
+    const seat = (i) => { const d = deskPos(i); return { x: d.x + mirrorX(i, D2.seat) * S, y: d.y }; };
+    const deskRect = (i) => { const d = deskPos(i); return { left: d.x + mirrorX(i, D2.deskX, D2.w) * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
     const at = {}, base = {};
     const place = (key, x, y) => { at[key] = Math.round(x); base[key] = Math.round(y); };
     // entrance
     const doorX = Math.max(10, Math.round(xA / 2 - A.w("door") / 2 - 10 * S));
     place("door", doorX, wallBase);
-    if (doorX + A.w("door") + 4 * S + A.w("umbrellas") < xA - 4 * S) place("umbrellas", doorX + A.w("door") + 4 * S, wallBase + 2 * S);
-    if (xA > A.w("fig") * 0.45 + 30 * S) place("plantL", xA - A.w("fig") * 0.45 - 4 * S, midY - 4 * S);
+    // a stone hearth against the wall beside the door (else, where there is no room for it, the spear stand)
+    if (!compact && A.SIZE["hearth"] && doorX + A.w("door") + 2 * S + A.w("hearth") < xA - 2 * S) place("hearth", doorX + A.w("door") + 2 * S, wallBase + 8 * S);
+    else if (doorX + A.w("door") + 4 * S + A.w("umbrellas") < xA - 4 * S) place("umbrellas", doorX + A.w("door") + 4 * S, wallBase + 2 * S);
+    if (!compact && xA > A.w("fig") * 0.45 + 30 * S) place("plantL", xA - A.w("fig") * 0.45 - 4 * S, midY - 4 * S);
     // the front-left corner: the cleaning tortoise's hut, and Dino's nest right beside it
     const hutW = A.SIZE["t-tortoisehome"] ? A.w("t-tortoisehome") : 0;
     if (hutW) place("tortoisehome", 6 * S, floorY - 2 * S);
@@ -519,23 +570,36 @@ export default class Office extends View {
     place("couch", xS + 8 * S, backY - 6 * S);
     // (no machine corner: the palm stands in the right corner, so the tower and nest step left of it)
     const cornerPad = !this.machinesOn && A.SIZE["palm"] ? A.w("palm") * 0.4 + 10 * S : 0;
-    place("tree", xM - A.w("cattree") - 10 * S - cornerPad, backY - 8 * S);
-    // Dino's nest on the floor right beside the stone tower (its side towards the room), a little in front of it
-    if (A.SIZE["t-dinonest"]) place("dinonest", xM - A.w("cattree") - 10 * S - cornerPad - A.w("t-dinonest") - 2 * S, backY - 2 * S);
+    // tower and nest only where they clear the couch (compact strips leave them out)
+    const treeX = xM - A.w("cattree") - 10 * S - cornerPad, nestX = treeX - (A.SIZE["t-dinonest"] ? A.w("t-dinonest") + 2 * S : 0);
+    const couchEnd = xS + 8 * S + A.w("couch-lavender");
+    if (!compact && nestX > couchEnd + 4 * S) {
+      place("tree", treeX, backY - 8 * S);
+      // Dino's nest on the floor right beside the stone tower (its side towards the room), a little in front of it
+      if (A.SIZE["t-dinonest"]) place("dinonest", nestX, backY - 2 * S);
+    }
     place("cooler", Math.round(xS + sw * 0.56 - A.w("cooler") / 2), midY + 2 * S);
     place("counter", Math.round(xS + sw * 0.16), floorY);
 
     if (this.portraitAt != null) place("birdnest", this.portraitAt + 102, 12 + A.h("w-birdnest"));
     else place("birdnest", Math.round(xS + sw * 0.40), wallBottom - 8 * S);
     // machines: side by side on one baseline (none in front of another), captions above; scaled to fit the zone
-    const mGap = 6 * S, mWidths = MACHINES.map((m) => A.w(`${m}-idle`));
-    const mScale = Math.max(0.6, Math.min(1, (W - xM - 10 * S - mGap * (MACHINES.length - 1)) / mWidths.reduce((a, b) => a + b, 0)));
-    let mx = xM + 4 * S;
-    if (this.machinesOn) MACHINES.forEach((m, k) => { place(m, Math.round(mx), midY + 2 * S); mx += mWidths[k] * mScale + mGap; });
+    // machines: side by side on one baseline at the plan's scale (from each one's widest frame, so no animation
+    // spills over); in compact mode only their tablets show (machines() draws them stacked in the corner)
+    const mGap = 6 * S, mScale = plan.mScale;
+    let mx = xM + plan.margin;
+    // each machine centred in its slot (slot >= its caption tablet, so captions never touch)
+    const mSlot = {};
+    if (this.machinesOn && !plan.machinesCompact) MACHINES.forEach((m) => {
+      const sw = Math.max(widest(m) * mScale, plan.labelW);
+      place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), midY + 2 * S); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
+    });
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
-    if (A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
+    if (!compact && A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
     return {
       P, S, floorY, backY, midY, wallBottom, wallBase, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
+      deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
+      deskCenter: (i) => deskPos(i).x + unitW / 2,
       zones: { xA, xS, xM }, nestByPortrait: this.portraitAt != null,
       zoneX: at.counter, coolerX: at.cooler, couchX: at.couch, doorX: at.door, start: 0, end: W,
       door: { x: at.door + A.w("door") / 2, y: wallBase + 2 * S },
@@ -657,7 +721,7 @@ export default class Office extends View {
   moveWrap(el, f, S) {
     if (!f || f.move === "none") return el;
     const w = div().absolute().left(0).top(0).size_full().child(el);
-    const loop = (prop, from, to, period, easing) => w.loop(prop, { from, to, period: Math.max(120, period), ...(easing ? { easing } : {}) });
+    const loop = (prop, from, to, period, easing) => w.map((e) => M.loop(e, prop, { from, to, period: Math.max(120, period), ...(easing ? { easing } : {}) }));
     if (f.move === "bounce") return loop("top", 0, -4 * S, 260);
     if (f.move === "hop") return loop("top", 0, -9 * S, 460, "ease-out");
     if (f.move === "shake") return loop("left", -2 * S, 2 * S, 120);
@@ -669,7 +733,7 @@ export default class Office extends View {
     if (!f) return [];
     const at = (k, n) => w / 2 + (k - (n - 1) / 2) * 7 * S;
     const float = (k, glyph, color, size = 11) => div().absolute().left(at(k, 3)).text_size(size).font_bold().text_color(color).child(glyph)
-      .loop("top", { from: h * 0.18, to: h * 0.02 - k * 2 * S, period: 900 + k * 180 }).loop("opacity", { from: 0.35, to: 1, period: 600 + k * 120 });
+      .map((e) => M.loop(e, "top", { from: h * 0.18, to: h * 0.02 - k * 2 * S, period: 900 + k * 180 })).map((e) => M.loop(e, "opacity", { from: 0.35, to: 1, period: 600 + k * 120 }));
     switch (f.fx) {
       case "hearts": return [0, 1, 2].map((k) => float(k, "❤", "#ff5f7e"));
       case "notes": return [0, 1, 2].map((k) => float(k, k % 2 ? "♫" : "♪", "#6b4fbf", 12));
@@ -677,13 +741,13 @@ export default class Office extends View {
       case "stars": return [0, 1, 2].map((k) => float(k, "★", "#ffb400", 10));
       case "zz": return [0, 1].map((k) => float(k, k ? "Z" : "z", "#8b78d6", 10 + k * 3));
       case "steam": return [0, 1, 2].map((k) => div().absolute().left(at(k, 3)).size(4 * S).rounded_full().bg("#f2efe9")
-        .loop("top", { from: h * 0.25, to: h * 0.02, period: 1100 + k * 200 }).loop("opacity", { from: 0, to: 0.8, period: 800 + k * 150 }));
+        .map((e) => M.loop(e, "top", { from: h * 0.25, to: h * 0.02, period: 1100 + k * 200 })).map((e) => M.loop(e, "opacity", { from: 0, to: 0.8, period: 800 + k * 150 })));
       case "sweat": case "tears": return [0, 1].map((k) => div().absolute().left(w / 2 + (k ? 6 : -9) * S).top(h * 0.22 + k * 2 * S)
-        .w(2 * S).h(3 * S).rounded(2 * S).bg("#8fd0f5").loop("opacity", { from: 0, to: 1, period: 700 + k * 260 }));
+        .w(2 * S).h(3 * S).rounded(2 * S).bg("#8fd0f5").map((e) => M.loop(e, "opacity", { from: 0, to: 1, period: 700 + k * 260 })));
       case "dust": return [0, 1, 2, 3].map((k) => div().absolute().left(w / 2 + (k - 1.5) * 6 * S).top(h - 4 * S).size(3 * S).rounded_full()
-        .bg("#cdb99a").loop("opacity", { from: 0, to: 0.85, period: 500 + k * 110 }));
+        .bg("#cdb99a").map((e) => M.loop(e, "opacity", { from: 0, to: 0.85, period: 500 + k * 110 })));
       case "roar": return [div().absolute().left(w / 2 - 22 * S).top(h * 0.05).px(4).rounded(6).bg("#fff4e0").border_1().border_color("#b03a2e")
-        .text_size(12).font_bold().text_color("#b03a2e").child("RAWR!").loop("opacity", { from: 0.55, to: 1, period: 180 })];
+        .text_size(12).font_bold().text_color("#b03a2e").child("RAWR!").map((e) => M.loop(e, "opacity", { from: 0.55, to: 1, period: 180 }))];
       default: return [];
     }
   }
@@ -706,6 +770,86 @@ export default class Office extends View {
 
   // Lines go out one by one (each after its delay): into the channel log (shared with the stoneage-irc window)
   // and as a speech bubble over the speaker for a few seconds.
+  // ── Rock-paper-scissors ────────────────────────────────────────────────────────────────────────────────────
+  // Starts now and then when at least two people stand idle at the jar; ends when a player is no longer idle, a
+  // party / pizza starts, or someone has two wins. Between games: a few minutes' pause.
+  rpsTick(idle, nappers, bystanders, blocked, now, cx) {
+    let G = this.rps;
+    const idleNow = new Set(idle.map((a) => a.address));
+    if (G && (blocked || ![...G.players, G.loser].filter(Boolean).every((a) => idleNow.has(a)))) {
+      G = this.rps = null; this.rpsNext = now + 60000;
+    }
+    this.rpsNext ??= now + 60000;
+    if (!G && !blocked && bystanders.length >= 2 && now >= this.rpsNext) {
+      G = this.rps = RPS.newGame(bystanders[0].address, bystanders[1].address);
+      G.side = { [G.players[0]]: 0, [G.players[1]]: 1 };
+      this.say([{ who: this.who[G.players[0]], text: "taş kağıt makas? 😏", delay: 0 }, { who: this.who[G.players[1]], text: "hadi bakalım! ✊", delay: 1200 }], cx);
+    } else if (!G && !blocked && bystanders.length >= 2) this.wakeAt("rps-start", this.rpsNext, cx);
+    return G;
+  }
+
+  // Where the players stand, and the game moving on: gather → count → reveal → (tie: count | loser → couch | final).
+  rpsPlace(G, g, ringC, place, nappers, bystanders, now, cx) {
+    const S = g.S, who = (addr) => this.who[addr];
+    // facing each other across the front of the jar, far enough out that it hides neither of them
+    const spot = (side) => ({ spot: "rps", x: ringC.x + (side ? 32 : -32) * S, y: ringC.y + 14 * S, face: side ? -1 : 1 });
+    for (const p of G.players) if (G.phase === "final" || p !== G.loser) place[p] = spot(G.side[p]);
+    const there = (addr) => { const at = this.at[addr]; return at?.spot === "rps" && reached(at, now); };
+    const wake = (ms) => this.wakeAt("rps", now + ms, cx);
+    if (G.phase === "gather") {
+      if (G.players.every(there)) { G.phase = "count"; G.t = now; this.say([{ who: who(G.players[0]), text: "taş… kağıt… MAKAS! ✊", delay: 0 }], cx); wake(1900); }
+    } else if (G.phase === "count" && now >= G.t + 1800) {
+      const r = RPS.throwHands(G, Math.random);
+      G.last = r; G.phase = "reveal"; G.t = now;
+      this.say(G.players.map((p, k) => ({ who: who(p), text: `${RPS.EMOJI[r.hands[k]]} ${r.hands[k]}!`, delay: k ? 150 : 0 })), cx);
+      wake(2300);
+    } else if (G.phase === "reveal" && now >= G.t + 2200) {
+      if (G.last.winner == null) {
+        G.phase = "count"; G.t = now; this.say([{ who: who(G.players[1]), text: "berabere! bir daha 😅", delay: 0 }], cx); wake(1900);
+      } else {
+        const r = RPS.settle(G, G.last.winner);
+        G.t = now;
+        if (r.over) {
+          G.phase = "final";
+          this.say([{ who: who(r.winner), text: "🏆 iki oldu! şampiyon benim!", delay: 0 }, { who: who(r.loser), text: "of ya… 😢", delay: 900 }], cx);
+          wake(3200);
+        } else {
+          // the loser sulks off to the couch: whoever sits there (if anyone) has to get up for them
+          G.phase = "loser";
+          G.displaced = nappers.length ? nappers[Math.floor(Math.random() * nappers.length)].address : null;
+          this.say([{ who: who(r.winner), text: "yaşasın! 🎉", delay: 0 }, { who: who(r.loser), text: "of ya… 😢 kanepeye gidiyorum", delay: 800 }], cx);
+        }
+      }
+    } else if (G.phase === "final" && now >= G.t + 3000) {
+      this.rps = null; this.rpsNext = now + (4 + Math.random() * 4) * 60000;
+      return;
+    }
+    if (G.phase !== "loser") return;
+    const L = G.loser, D = G.displaced && nappers.some((a) => a.address === G.displaced) ? G.displaced : null;
+    if (D) {
+      // walk up to the couch in front of the sitter, get them up, take their place (their idle times swap, so the
+      // couch rule seats the loser there and the one who got up is free: they come and play the winner)
+      const seat = this.at[D];
+      place[L] = { spot: "rps-couch", x: seat?.gx ?? g.couchX, y: g.base.couch + 8 * S, face: 1 };
+      const at = this.at[L];
+      if (at?.spot === "rps-couch" && reached(at, now)) {
+        [this.idleSince[L], this.idleSince[D]] = [this.idleSince[D], this.idleSince[L]];
+        this.say([{ who: who(L), text: "kalk bakalım, sıra bende 😤", delay: 0 }, { who: who(D), text: "hıh… peki 😒 kazananla ben oynarım!", delay: 1000 }], cx);
+        G.side[D] = G.side[L];
+        RPS.nextRound(G, D);
+      }
+    } else {
+      // nobody on the couch: the loser just lies down there (made a long idler), the next bystander comes over
+      const oldest = Math.min(now, ...Object.values(this.idleSince).filter((t) => typeof t === "number"));
+      this.idleSince[L] = oldest - NAP_AFTER - 1000;
+      const next = RPS.nextChallenger(G, { displaced: null, bystanders: bystanders.map((a) => a.address) });
+      if (!next) { this.rps = null; this.rpsNext = now + (4 + Math.random() * 4) * 60000; return; }
+      G.side[next] = G.side[L];
+      this.say([{ who: who(next), text: "sıra bende! 💪", delay: 600 }], cx);
+      RPS.nextRound(G, next);
+    }
+  }
+
   say(lines, cx) {
     let t = 0;
     for (const line of lines) {
@@ -717,49 +861,12 @@ export default class Office extends View {
   post(line, cx) {
     const d = new Date();
     const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    this.irc.push({ time, who: line.who, text: line.text, kind: line.kind ?? (line.text.startsWith("/me ") ? "action" : "msg") });
-    this.irc = this.irc.slice(-150);
+    this.ircLog.push({ time, who: line.who, text: line.text, kind: line.kind ?? (line.text.startsWith("/me ") ? "action" : "msg") });
+    this.irc = this.ircLog.lines;
     if (line.who) this.saying[line.who] = { text: line.text.startsWith("/me ") ? `*${line.text.slice(4)}*` : line.text, until: Date.now() + 4800 };
     setShared("stoneage.irc", { log: this.irc, nicks: this.nicklist ?? [] });
     cx.notify();
     cx.timer.after(4900, (cx) => cx.notify());
-  }
-
-  // Light through the cave openings: a soft beam from each window down the wall, a bright patch on the floor in
-  // front of it and a few motes of dust floating in it (in place: drift + twinkle). Warm by day, faint blue by night.
-  // Plus a gentle vignette on the strip's ends. All of it is painted behind the people and furniture.
-  windowLight(g, H, sky) {
-    const S = g.S, night = Boolean(sky.stars);
-    const col = night ? "#9fb8ff" : "#fff1c8";
-    const els = [];
-    (this.windowRects ?? []).forEach((r, i) => {
-      const cxw = r.x + r.w / 2, top = r.y + r.h * 0.75, bottom = g.floorY + 6 * S;
-      // beam: stacked bands, wide and faint at the floor, narrow and brighter at the window
-      for (let k = 0; k < 6; k++) {
-        const t = k / 5, w = r.w * (0.42 + 0.5 * t), y0 = top + (bottom - top) * t * 0.82;
-        els.push(div().absolute().left(cxw - w / 2 + (night ? 0 : 6 * S * t)).top(y0).w(w).h((bottom - top) * 0.2 + 2)
-          .bg(col).opacity((night ? 0.025 : 0.045) * (1 - t * 0.55)));
-      }
-      // patch on the floor
-      els.push(div().absolute().left(cxw - r.w * 0.55 + (night ? 0 : 7 * S)).top(g.floorY - 3 * S).w(r.w * 1.1).h(14 * S)
-        .rounded_full().bg(col).opacity(night ? 0.05 : 0.09));
-      if (!night) for (let k = 0; k < 4; k++) {
-        const mx = cxw - r.w * 0.25 + ((i * 37 + k * 23) % Math.max(10, Math.round(r.w * 0.5)));
-        const my = top + 10 + ((i * 53 + k * 41) % Math.max(10, Math.round(bottom - top - 30)));
-        els.push(div().absolute().left(mx).top(my).size(Math.max(2, S)).rounded_full().bg("#fffbe8")
-          .loop("opacity", { from: 0.1, to: 0.75, period: 1800 + k * 470 })
-          .loop("left", { from: mx - 3 * S, to: mx + 3 * S, period: 5200 + k * 900 })
-          .loop("top", { from: my - 2 * S, to: my + 2 * S, period: 4300 + k * 700 }));
-      }
-    });
-    // vignette on both ends of the strip
-    const W = this.size.width;
-    for (let k = 0; k < 5; k++) {
-      const w = 26 * (5 - k);
-      els.push(div().absolute().left(0).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
-      els.push(div().absolute().left(W - w).top(0).w(w).h(H).bg("#140c06").opacity(0.045));
-    }
-    return els;
   }
 
   // A tiny mIRC window button in the corner: opens the #ofis channel as a window.
@@ -774,7 +881,7 @@ export default class Office extends View {
   // creature surfaces now and then (every 150 s for ~4 s, from a fixed clock so every render agrees); by day a small
   // flock of pterosaurs glides by the volcano, bobbing on the warm air. Nothing at night.
   windowLife(k, sky, w, h) {
-    if (sky.stars) return null;
+    if (sky.stars || U.q() === "low" || this.reducedMotion) return null; // (outdoor life is pure decoration)
     const sl = SLICES[k];
     // world fractions -> position inside the view box `cl` of a window w x h
     // the windows' views overlap, so a thing is shown only in the shown window whose view is centred nearest to it
@@ -795,8 +902,8 @@ export default class Office extends View {
     }
     if (A.ANIM["pteroflock"]) out.push((cl) => {
       const p = at(WORLD.flock.x, WORLD.flock.y, cl);
-      return p ? [div().absolute().left(0).top(0).size_full().loop("top", { from: 0, to: 4, period: 2600 })
-        .child(div().absolute().left(0).top(0).size_full().loop("left", { from: -6, to: 6, period: 7000 }).child(A.clip("pteroflock", p.x, p.y, A.S * 0.6)))] : [];
+      return p ? [div().absolute().left(0).top(0).size_full().map((e) => M.loop(e, "top", { from: 0, to: 4, period: 2600 }))
+        .child(div().absolute().left(0).top(0).size_full().map((e) => M.loop(e, "left", { from: -6, to: 6, period: 7000 })).child(A.clip("pteroflock", p.x, p.y, A.S * 0.6)))] : [];
     });
     return out.length ? (cl) => out.flatMap((f) => f(cl)) : null;
   }
@@ -804,11 +911,11 @@ export default class Office extends View {
   // Labels drawn above the room's light (so night never dims them): each agent's nameplate in front of their desk.
   labels(g, byDesk, deskCount) {
     const S = g.S, out = [];
-    for (let i = 0; i < deskCount; i++) {
+    for (const i of g.deskIdx) {
       const a = byDesk[i];
       if (!a) continue;
       const pos = g.deskPos(i);
-      out.push(div().id(`plate-${i}`).absolute().left(Math.round(pos.x + D2.deskX * S - 4 * S)).top(Math.round(pos.y + 3))
+      out.push(div().id(`plate-${i}`).absolute().left(Math.round(g.deskRect(i).left - 4 * S)).top(Math.round(pos.y + 3))
         .when(Boolean(a.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
         .child(this.plate(a)));
     }
@@ -818,10 +925,27 @@ export default class Office extends View {
   // 🕐 → ☀️ → 🌙: light by the clock, always day, always night (kept in shared state).
   timeButton() {
     const mode = this.timeMode ?? "auto";
-    const next = { auto: "day", day: "night", night: "auto" }[mode];
+    const next = TIME_MODES[(TIME_MODES.indexOf(mode) + 1) % TIME_MODES.length];
     return U.leatherButton().id("time-btn").when(mode !== "auto", (el) => el.bg(U.COLOR.woodLight))
       .on_click((_e, cx) => { setShared("stoneage.timeMode", next); cx.notify(); })
-      .child(`${{ auto: "🕐", day: "☀️", night: "🌙" }[mode]} ${TX.time[mode]}`);
+      .child(`${{ auto: "🕐", morning: "🌅", day: "☀️", sunset: "🌇", night: "🌙" }[mode]} ${TX.time[mode]}`);
+  }
+
+  // ◀ 2/3 ▶: desk pages when the strip cannot hold every desk; "+N" counts coworkers on the other pages
+  pagerButtons(g) {
+    if (!g || g.pages <= 1) return [];
+    const go = (d) => (_e, cx) => { this.deskPage = (g.page + d + g.pages) % g.pages; cx.notify(); };
+    const others = this.offPage?.length ?? 0;
+    return [U.leatherButton().id("page-prev").on_click(go(-1)).child("◀"),
+      U.leatherButton().id("page-info").child(`${TX.page} ${g.page + 1}/${g.pages}${others ? ` · +${others}` : ""}`),
+      U.leatherButton().id("page-next").on_click(go(1)).child("▶")];
+  }
+
+  // ⚙ quality: low (lighter on the machine) → balanced → high (more light rings, wider halos)
+  qualityButton() {
+    const mode = U.QUALITY.mode, next = { low: "balanced", balanced: "high", high: "low" }[mode];
+    return U.leatherButton().id("quality-btn").on_click((_e, cx) => { setShared("stoneage.quality", next); cx.notify(); })
+      .child(`⚙ ${TX.quality[mode]}`);
   }
 
   // 🐢: the office's own "reduce motion" switch (kept in shared state, so it survives reloads and windows).
@@ -833,10 +957,10 @@ export default class Office extends View {
   }
 
   ircButton() {
-    const fresh = this.irc.length && Date.now() - (this.ircSeenAt ?? 0) > 0 && this.irc.length !== this.ircSeen;
+    const fresh = this.ircLog.unread;
     return U.leatherButton().id("irc-btn")
       .on_click((_e, cx) => {
-        this.ircSeen = this.irc.length;
+        this.ircLog.markRead();
         setShared("stoneage.irc", { log: this.irc, nicks: this.nicklist ?? [] });
         openOverlay({ mod: "stoneage-irc", kind: "window", key: "stoneage-irc", width: 560, height: 300 });
         cx.notify();
@@ -852,7 +976,14 @@ export default class Office extends View {
     // Cut by code points, never inside an emoji (a lone surrogate half is invalid UTF-8 and breaks the render).
     const chars = Array.from(s.text);
     const text = chars.length > 34 ? `${chars.slice(0, 33).join("")}…` : s.text;
-    return this.bubble(top, T.PEOPLE[who]?.color ?? "#5b4a5e", boxW).child(text);
+    // Near the strip's right edge the bubble opens to the left (it would be cut off by the edge otherwise):
+    // the speaker's x from its walk (people by their character, animals by their own key), the grill's from geometry.
+    const W = this.g?.end ?? this.size?.width ?? Infinity, now = Date.now(); // (the scene's width)
+    const addr = Object.keys(this.who ?? {}).find((k) => this.who[k] === who);
+    const at = this.at[addr ?? who];
+    const x = who === "grill" ? (this.g?.at.counter ?? 0) + A.w("counter") / 2 : at ? this.posOf(at, now).x : 0;
+    const flip = x + Math.min(240, 7 * chars.length + 24) > W - 4;
+    return this.bubble(top, T.PEOPLE[who]?.color ?? "#5b4a5e", boxW, flip).child(text);
   }
 
   // Animals resting near `goal` get up and go elsewhere, so whoever needs that way in can pass.
@@ -916,16 +1047,25 @@ export default class Office extends View {
     const c0 = this.critters.mammoth;
     if (!t) { if (c0.anim || c0.face) this.critters.mammoth = { x: c0.x, y: c0.y, since: c0.since }; return; }
     const at = this.at.mammoth;
-    const arrived = (key) => at && at.spot === `mammoth-${key}` && now >= at.until && !at.waitUntil;
+    const arrived = (key) => at && at.spot === `mammoth-${key}` && reached(at, now);
     const go = (key, x, y, extra = {}) => { this.critters.mammoth = { x, y, since: key, ...extra }; };
     const wake = (ms) => this.wakeAt("mammoth", now + Math.max(50, ms), cx);
     const tip = (x, y, face) => ({ x: x + face * 13 * S, y: y - 27 * S });
-    const jar = { x: g.coolerX - 12 * S, y: g.base.cooler + 4 * S };
+    // The jar can be reached from either side: the side nobody is standing at, and the other one if it has not
+    // got there within 8 s (someone chatting by the jar used to keep it waiting there for good).
+    const jarSpot = (side) => ({ x: side < 0 ? g.coolerX - 12 * S : g.coolerX + A.w("cooler") + 12 * S, y: g.base.cooler + 4 * S, face: side < 0 ? 1 : -1 });
+    if (t.jarSide == null) {
+      const busy = (sp) => Object.entries(this.at).some(([k, a]) => k !== "mammoth" && a && Math.abs(this.posOf(a, now).x - sp.x) < 16 * S && Math.abs(this.posOf(a, now).y - sp.y) < 10 * S);
+      t.jarSide = busy(jarSpot(-1)) && !busy(jarSpot(1)) ? 1 : -1; t.jarSince = now;
+    }
+    const jar = jarSpot(t.jarSide), jarKey = `jar${t.jarSide}`;
     if (t.phase === "toJar") {
-      go("jar", jar.x, jar.y, { face: 1 });
-      if (arrived("jar")) { t.phase = "drink"; t.until = now + 3500; wake(3530); }
+      go(jarKey, jar.x, jar.y, { face: jar.face });
+      if (arrived(jarKey)) { t.phase = "drink"; t.until = now + 3500; wake(3530); }
+      else if (now - t.jarSince > 8000) { t.jarSide = -t.jarSide; t.jarSince = now; wake(100); }
+      else wake(1000);
     } else if (t.phase === "drink") {
-      go("jar", jar.x, jar.y, { face: 1, anim: "drink" });
+      go(jarKey, jar.x, jar.y, { face: jar.face, anim: "drink" });
       if (now >= t.until) { t.water = t.kind === "fire" ? TRUNK : 1; t.phase = "toTarget"; this.say([{ who: "mammoth", text: "/me hortumunu suyla dolduruyor 💧", delay: 0 }], cx); }
       else wake(t.until - now + 30);
     }
@@ -937,7 +1077,7 @@ export default class Office extends View {
         if (arrived("fire")) { t.phase = "spray"; t.until = now + 2600; wake(2630); }
       } else {
         go("fire", fx, fy, { face: -1, anim: "spray" });
-        this.jet = { from: tip(fx, fy, -1), to: target };
+        this.jet = { from: tip(fx, fy, -1), to: target, kind: "fire" };
         if (now >= t.until) {
           const hp = (gr.hp ?? FIRE_HP) - t.water;
           if (hp <= 0) {
@@ -956,7 +1096,9 @@ export default class Office extends View {
       }
     }
     if (t.kind === "bird" && t.phase !== "toJar" && t.phase !== "drink") {
-      t.tx ??= Math.round(g.start + 60 + Math.random() * Math.max(60, g.end - g.start - 120));
+      // (sent by a double-click: aim under the bird's lap, a little right of its nest, where it always passes)
+      const nest = t.sure ? this.birdNest(g) : null;
+      t.tx ??= nest ? Math.round(Math.min(g.end - 40, nest.x + 120)) : Math.round(g.start + 60 + Math.random() * Math.max(60, g.end - g.start - 120));
       const ty = g.floorY + 9 * S;
       const bird = this.birdAt(now);
       if (this.birdGoneToday() || this.birdFlee && t.phase !== "spray") { this.mTask = null; return; } // gone for today
@@ -976,9 +1118,13 @@ export default class Office extends View {
       if (t.phase === "spray") {
         go("aim", t.tx, ty, { face: t.face, anim: "spray" });
         const b = this.birdAt(now) ?? bird;
-        if (b) this.jet = { from: tip(t.tx, ty, t.face), to: b };
+        if (b) this.jet = { from: tip(t.tx, ty, t.face), to: b, kind: "bird" };
         if (now >= t.until) {
-          const hit = b && Math.abs(b.x - t.tx) < 110 && Math.random() < 0.65;
+          // Sent by a double-click it never misses: the jet follows the bird, so any bird still in the room is hit
+          // (checking the distance at the end missed it: the bird flies ~380 px during the 1.6 s spray). If the bird
+          // has just left the screen, it aims again and waits for the next lap instead of missing.
+          if (t.sure && !b) { t.phase = "aim"; t.until = now + 45000; wake(700); return; }
+          const hit = b && (t.sure || (Math.abs(b.x - t.tx) < 110 && Math.random() < 0.65));
           if (hit) {
             const win = [...(this.windowRects ?? [])].sort((p, q) => Math.abs(p.x + p.w / 2 - b.x) - Math.abs(q.x + q.w / 2 - b.x))[0];
             this.birdFlee = { x: b.x, y: b.y, start: now, wx: win ? win.x + win.w / 2 : b.x + 120, wy: win ? win.y + win.h * 0.45 : 10 };
@@ -996,6 +1142,17 @@ export default class Office extends View {
   // The pterodactyl's flight along the wall: one pass every BIRD_PERIOD from far left (off screen) to the right.
   // Its position is a function of the clock, so the calf can aim at it. Gone for the rest of the day once hit.
   // Kept in Herdr's shared state (shared.json, survives reloads and restarts), with localStorage as a fallback.
+  // Double-click on Tüylü: it fills its trunk at the jar, waits under the bird's lap (coaxing it out of its nest)
+  // and sprays it; sent like this it never misses, so the splashed bird flees through the nearest window and stays
+  // away until tomorrow. Busy with a fire, or the bird already gone today: it only says so.
+  mammothCommand(cx) {
+    if (this.mTask?.kind === "fire") { this.say([{ who: "mammoth", text: "/me önce yangını söndürmeli! 🔥", delay: 0 }], cx); return; }
+    if (this.birdGoneToday()) { this.say([{ who: "mammoth", text: "/me etrafa bakınıyor: kuş bugün yok, yarın gelir 🪹", delay: 0 }], cx); return; }
+    this.mTask = { kind: "bird", phase: "toJar", sure: true };
+    this.say([{ who: "mammoth", text: "/me gözünü kuşa dikip testiye koşuyor 💧😈", delay: 0 }], cx);
+    cx.notify();
+  }
+
   birdGoneToday() {
     const today = new Date().toDateString();
     if (shared("stoneage.birdGone") === today) return true;
@@ -1063,11 +1220,11 @@ export default class Office extends View {
       }
       if (t < STARTLE || !A.ANIM["ptero-away"]) {
         return [...nestEl, div().id(`ptero-startle-${f.start}`).absolute().left(f.x).top(f.y + 8).w(1).h(1)
-          .child(A.clip("ptero-fly", 0, 0)).loop("top", { from: f.y + 4, to: f.y + 12, period: 160 })];
+          .child(A.clip("ptero-fly", 0, 0)).map((e) => M.loop(e, "top", { from: f.y + 4, to: f.y + 12, period: 160 }))];
       }
       const [aw, ah] = A.ANIM["ptero-away"], k = f.go ? 0.12 : 1;
       const w = aw * S * k, h = ah * S * k, cx0 = f.go ? f.wx : f.x, cy0 = f.go ? f.wy : f.y;
-      return [...nestEl, image("mods/stoneage/assets/ptero-away.webp").id(`ptero-away-${f.start}`).absolute()
+      return [...nestEl, image(A.anim("ptero-away")).id(`ptero-away-${f.start}`).absolute()
         .left(cx0 - w / 2).top(cy0 - h / 2).w(w).h(h).opacity(f.go ? 0 : 1)
         .transition("left", { duration: AWAY, easing: "ease-in" }).transition("top", { duration: AWAY, easing: "ease-in" })
         .transition("width", { duration: AWAY, easing: "ease-in" }).transition("height", { duration: AWAY, easing: "ease-in" })
@@ -1104,21 +1261,56 @@ export default class Office extends View {
   }
 
   // The water jet from the calf's trunk: droplets along an arc, with a splash where it lands.
-  waterJet() {
+  // Tüylü's trunk jet, drawn each frame while it sprays (about ten frames a second, only then): a ballistic arc
+  // that rises higher the farther the target is; a solid glassy stream for the first half that breaks up into
+  // droplets flowing along the rest; at the target a splash (droplets flung out and falling back), mist, and over
+  // a fire white steam rising. With reduced motion it is the same picture, standing still.
+  waterJet(W, H) {
     const j = this.jet;
     if (!j) return [];
-    const S = A.S, { from: p0, to: p2 } = j;
-    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - 24 * S };
+    const S = A.S, now = Date.now(), still = this.reducedMotion;
+    if (!still) this.wakeAt("jet", now + 90, this.cxNow);
+    const { from: p0, to: p2 } = j;
+    const d = Math.hypot(p2.x - p0.x, p2.y - p0.y);
+    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - Math.max(18 * S, d * 0.28) };
+    const at = (t) => { const u = 1 - t; return { x: u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * c.y + t * t * p2.y }; };
+    const T = still ? 0 : now;
+    const wob = Math.sin(T / 70) * 0.6 * S; // the stream trembles a little, like water under pressure
     const els = [];
-    for (let i = 1; i <= 10; i++) {
-      const t = i / 11, u = 1 - t;
-      const x = u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y = u * u * p0.y + 2 * u * t * c.y + t * t * p2.y;
-      els.push(div().absolute().left(x - 1.5 * S).top(y - 1.5 * S).size(3 * S).rounded_full().bg("#7cc8ff")
-        .loop("opacity", { from: 0.25, to: 1, period: 420 + i * 30 }));
+    // 1) the solid stream: three tapering pieces, a light body with a bright core
+    const piece = (t0, t1, w, color, alpha) => {
+      const b = PathBuilder.stroke(w);
+      for (let k = 0; k <= 8; k++) { const p = at(t0 + ((t1 - t0) * k) / 8); k ? b.line_to(p.x, p.y + wob * k / 8) : b.move_to(p.x, p.y); }
+      return globalThis.window.paint_path(b.build(), Background.solid(color).opacity(alpha)).absolute().left(0).top(0).size_full();
+    };
+    const layer = div().absolute().left(0).top(0).w(W).h(H).children([
+      piece(0, 0.22, 3.4 * S, "#5aa9e6", 0.9), piece(0.2, 0.42, 2.6 * S, "#6fb8f0", 0.8), piece(0.4, 0.56, 1.8 * S, "#86c6f5", 0.65),
+      piece(0, 0.3, 1.1 * S, "#e9f7ff", 0.95), piece(0.28, 0.5, 0.8 * S, "#e9f7ff", 0.7),
+    ]);
+    els.push(layer);
+    // 2) droplets flowing along the far half, each a little off the line and smaller as it goes
+    const N = { low: 8, balanced: 16, high: 24 }[U.q()] ?? 16;
+    for (let i = 0; i < N; i++) {
+      const ph = ((T / 380) + i / N) % 1;
+      const t = 0.46 + ph * 0.54, p = at(t);
+      const off = Math.sin(i * 12.9898) * 2.2 * S * ph;
+      const r = Math.max(0.8, (1.6 - ph * 0.7)) * S;
+      els.push(div().absolute().left(Math.round(p.x - r + off)).top(Math.round(p.y - r + off * 0.4)).size(Math.round(2 * r))
+        .rounded_full().bg(i % 3 ? "#9fd6ff" : "#e9f7ff").opacity(0.95 - ph * 0.35));
     }
-    for (let k = 0; k < 4; k++)
-      els.push(div().absolute().left(p2.x + (k - 1.5) * 4 * S).top(p2.y).size(2 * S).rounded_full().bg("#b8e4ff")
-        .loop("top", { from: p2.y - 2 * S, to: p2.y + 8 * S, period: 500 + k * 90 }));
+    // 3) at the target: mist, and droplets flung outwards that fall back under gravity
+    els.push(div().absolute().left(Math.round(p2.x - 7 * S)).top(Math.round(p2.y - 6 * S)).w(14 * S).h(12 * S).rounded_full().bg("#cfeeff").opacity(0.28));
+    for (let k = 0; k < 10; k++) {
+      const ph = ((T / 420) + k / 10) % 1, ang = (k / 10) * Math.PI * 2;
+      const x = p2.x + Math.cos(ang) * ph * 11 * S, y = p2.y + Math.sin(ang) * ph * 7 * S + ph * ph * 9 * S;
+      els.push(div().absolute().left(Math.round(x - S)).top(Math.round(y - S)).size(Math.round(1.6 * S)).rounded_full().bg("#b8e4ff").opacity(1 - ph));
+    }
+    // 4) over a fire: white steam puffs rising and spreading
+    if (j.kind === "fire") for (let k = 0; k < 5; k++) {
+      const ph = ((T / 900) + k / 5) % 1, r = (3 + ph * 7) * S;
+      els.push(div().absolute().left(Math.round(p2.x - r + (k - 2) * 4 * S)).top(Math.round(p2.y - 6 * S - ph * 22 * S - r)).size(Math.round(2 * r))
+        .rounded_full().bg("#f4f4f2").opacity(0.45 * (1 - ph)));
+    }
     return els;
   }
 
@@ -1234,14 +1426,16 @@ export default class Office extends View {
       .child(div().absolute().left((box / 2 - 9) * S).top((box - 2.5) * S).w(18 * S).h(4 * S).rounded_full().bg("#1a1008").opacity(0.28))
       .child(this.moveWrap(A.clip(A.ANIM[name] ? name : `${kind}-${doing}`, (box / 2) * S, box * S), this.fxFor(kind), S))
       .when(doing === "sleep", (el) => el.child(div().absolute().left((box / 2 + 8) * S).top(4 * S).text_size(9).font_bold()
-        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 900)))
+        .text_color("#8b78d6").map((e) => M.frames(e, ["z", "zz", "zzz", ""], 900))))
       .children([...this.fxEls(this.fxFor(kind), box * S, box * S, S), this.talkBubble(kind, 4 * S, box)].filter(Boolean))
-      .cursor_pointer().on_click((_e, cx) => this.poke(kind, kind, cx));
+      .cursor_pointer().on_click((e, cx) => (kind === "mammoth" && e?.click_count >= 2 ? this.mammothCommand(cx) : this.poke(kind, kind, cx)));
     return { y: at.cy + 0.05, el };
   }
 
   // The reduced-motion flag is only on while this office builds its elements (other mods may share the runtime).
   render(cx) {
+    // (set before anything is built: every element of this render, sprites included, follows the same policy)
+    U.MOTION.reduced = this.reducedMotion = shared("stoneage.reducedMotion") === true;
     try { return this.renderOffice(cx); } finally { U.MOTION.reduced = false; }
   }
 
@@ -1259,26 +1453,40 @@ export default class Office extends View {
     const now = Date.now();
     // Orca workers come in as coworkers while they work: a desk, a character, typing; read-only.
     const visitors = this.orcaFakes();
-    const here = [...list.filter((a) => !remote(a.address)), ...visitors];
+    let here = [...list.filter((a) => !remote(a.address)), ...visitors];
     const all = terminals();
     setAgentOrder(list.map((a) => a.address));
 
     // Whole sprite pixels where the strip allows: 2px each by default, 3px when it's tall.
     // Whole-number sprite scale only (S = 1 or 2 screen px per sprite px): sprite files are 4 px per sprite px, so
     // on a 2x display S=2 is exactly 1:1 and S=1 exactly 2:1 — never the soft, uneven 1.5x / 3x resampling.
-    A.setScale(H < 210 ? 2 : 4);
+    // (and S=1 on a strip too narrow for the scene's minimum at S=2: nothing may leave the viewport)
+    const minAt = (k) => minWidth({ door: A.SIZE["door"][0], couch: A.SIZE["couch-lavender"][0], unit: D2.unit }, k);
+    A.setScale(H < 210 || W < minAt(2) ? 2 : 4);
     const deskCount = Math.max(MIN_DESKS, here.length, ...Object.values(this.desk).map((i) => i + 1));
     this.deskCount = deskCount;
     this.blockedCount = list.filter((a) => a.status === "blocked").length;
-    const g = (this.g = this.geometry(W, H, deskCount));
-    this.floor = this.buildFloor(g, W, H, here, all, deskCount);
+    // Geometry and the collision grid only change with the strip's size, the desk count / page, the machine corner,
+    // the portrait's place and the interns at each desk: rebuilt when one of those changes, reused otherwise (they
+    // were ~25 % of a render). The grid's per-frame A* budget is reset every render.
+    const cacheKey = [W, H, deskCount, A.S, this.machinesOn, this.deskPage ?? 0, this.portraitAt ?? "-"].join("|");
+    if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
+    const g = (this.g = this.geoCache.g);
+    const floorKey = cacheKey + "|" + here.map((a) => `${this.desk[a.address]}:${Math.min(3, descendants(all, a.address).length)}`).join(",");
+    if (this.floorCache?.key !== floorKey) this.floorCache = { key: floorKey, F: this.buildFloor(g, W, H, here, all, deskCount) };
+    this.floor = this.floorCache.F;
+    // planning budget for this render: 16000 A* steps and 12 ms over all walkers. (Herdr's script engine runs the
+    // planner ~30x slower than node: a walk across the room plans in 7-10 ms here. A 4 ms limit, set from node
+    // timings, cut every long walk short — the courier, the dino and desk walkers never got a path.)
+    this.floor.frame(16000, 12);
+    this.seats?.prune(Object.keys(this.at)); // (walkers who left the scene give their seats back)
     const geoKey = `${W}x${H}x${deskCount}`;
     if (this.geoKey && this.geoKey !== geoKey) for (const o of Object.values(this.at)) if (now < o.until) o.gx = NaN;
     this.geoKey = geoKey;
     // The strip itself was resized: every spot moved (rows, zones, furniture), so nobody keeps an old screen
     // position (a calf left floating on the wall). Everyone reappears at their place in the new room this frame,
     // without walking in from the door; animals pick new resting spots.
-    const sizeKey = `${W}x${H}`;
+    const sizeKey = `${W}x${H}p${g.page}`; // (a new desk page counts as a new room)
     if (this.sizeKey && this.sizeKey !== sizeKey) {
       for (const k of Object.keys(this.at)) if (!k.startsWith("leave:")) delete this.at[k];
       this.critters = { baby: { since: 0 }, mammoth: { since: 0 } };
@@ -1289,6 +1497,11 @@ export default class Office extends View {
     this.seat(here, g.door, cx);
     this.cast([...list, ...visitors]);
     this.track(list, now, cx);
+    // Paged desks: only the shown page's coworkers are in the room; the others stay reachable through the pager
+    // (and the sidebar). Nobody loses a desk: assignments are kept across pages.
+    const onPage = new Set(g.deskIdx);
+    this.offPage = here.filter((a) => this.desk[a.address] != null && !onPage.has(this.desk[a.address]));
+    here = here.filter((a) => this.desk[a.address] == null || onPage.has(this.desk[a.address]));
     // Who is in #ofis now (for the banter and the nick list), and anyone who just walked in.
     this.present = list.map((a) => this.who[a.address]).filter(Boolean);
     this.idleWho = list.filter((a) => a.status === "idle").map((a) => this.who[a.address]).filter(Boolean);
@@ -1334,7 +1547,10 @@ export default class Office extends View {
     // gather around the cooler (or the pizza), alternating sides, further out each pair.
     const idle = here.filter((a) => a.status === "idle").sort((a, b) => this.idleSince[a.address] - this.idleSince[b.address]);
     const nappers = pizzaHere ? [] : idle.filter((a) => now - this.idleSince[a.address] > NAP_AFTER).slice(0, COUCH_SEATS);
-    const chatters = idle.filter((a) => !nappers.includes(a));
+    // Rock-paper-scissors (rps.js): two idlers play in front of the jar; they leave the chat ring while they do.
+    const game = this.rpsTick(idle, nappers, idle.filter((a) => !nappers.includes(a)), Boolean(pizzaHere || this.party), now, cx);
+    const playing = new Set(game ? [...game.players, game.loser].filter(Boolean) : []);
+    const chatters = idle.filter((a) => !nappers.includes(a) && !playing.has(a.address));
     const place = {};
     // two places on the couch (3/4 view): on its seat cushion, whose front edge is ~20 sprite px above the couch's
     // feet, between the log armrests (34 % and 68 % of its width)
@@ -1348,10 +1564,12 @@ export default class Office extends View {
       // a full, roomy ring (front and back of the jar, or round the grill): evenly spaced, starting front-left;
       // whoever stands behind is partly behind the jar, as in 2.5D
       const ang = Math.PI * 0.75 + (2 * Math.PI * k) / nC;
-      const x = ringC.x + Math.cos(ang) * 60 * S;
-      const y = ringC.y + Math.sin(ang) * 16 * S;
+      // (wider while a game is on, so the onlookers stand clear of the two players at the jar's front)
+      const x = ringC.x + Math.cos(ang) * (game ? 84 : 60) * S;
+      const y = ringC.y + Math.sin(ang) * (game ? 20 : 16) * S;
       place[a.address] = { spot: pizzaHere ? "pizza" : "cooler", x, y, face: x < ringC.x ? 1 : -1 };
     });
+    if (game) this.rpsPlace(game, g, ringC, place, nappers, chatters, now, cx);
     // Someone hungry at the grill for a bite (they must still be idle; the bite counts once they've eaten).
     const sn = this.snack;
     if (sn) {
@@ -1372,7 +1590,7 @@ export default class Office extends View {
       const addr = `orca:${id}`, d = g.deskPos(this.tabletDesk());
       place[addr] = { spot: "deliver", x: g.deskRect(this.tabletDesk()).left + 12 * S, y: d.y + 9 * S, face: -1 };
       const at = this.at[addr];
-      if (at?.spot === "deliver" && now >= at.until && !at.waitUntil) {
+      if (at?.spot === "deliver" && reached(at, now)) {
         v.arrivedAt ??= now;
         if (now - v.arrivedAt >= 2500) {
           delete this.orcaVisitors[id];
@@ -1396,9 +1614,11 @@ export default class Office extends View {
       const p = place[a.address];
       const start = this.started ? g.door : null;
       const at = this.walk(a.address, p.spot, p.x, p.y, WALK_SPEED, cx, start);
-      const seated = at.spot === "desk" && now >= at.until && !at.waitUntil;
+      // arrived = at the requested seat itself (not an alternate spot beside it), done walking, not waiting
+      const arrived = reached(at, now);
+      const seated = at.spot === "desk" && arrived;
       // On the couch they sit ON it: drawn over the couch (whose front edge is the floor line), not behind it.
-      const onCouch = at.spot === "couch" && now >= at.until && !at.waitUntil;
+      const onCouch = at.spot === "couch" && arrived;
       return {
         y: seated ? g.deskPos(this.desk[a.address]).y - 0.1 : onCouch ? g.base.couch + 0.2 : at.cy + 0.1, back: g.deskPos(this.desk[a.address]).back, seated, desk: this.desk[a.address],
         sitting: seated && sits(a.status),
@@ -1406,18 +1626,18 @@ export default class Office extends View {
       };
     });
     const sitting = new Set(people.filter((p) => p.sitting).map((p) => p.desk));
-    const desks = Array.from({ length: deskCount }, (_, i) => {
+    const desks = g.deskIdx.map((i) => {
       const pos = g.deskPos(i);
       const a = byDesk[i];
       return { y: pos.y, chair: this.chair(i, pos, sitting.has(i)), el: this.deskAt(i, pos, g, a, a && tabs[a.tab], a && branches[a.pane], sitting.has(i)) };
     });
-    U.MOTION.reduced = this.reducedMotion = shared("stoneage.reducedMotion") === true;
     const hour = this.now.getHours();
     // Light follows the clock minute by minute (dawn, day, golden hour, dusk, night): see light.js. The 🕐/☀️/🌙
     // button can pin it to day (12:00) or night (22:00) instead (shared "stoneage.timeMode": auto | day | night).
-    const timeMode = this.timeMode = ["day", "night"].includes(shared("stoneage.timeMode")) ? shared("stoneage.timeMode") : "auto";
-    const lightHour = timeMode === "day" ? 12 : timeMode === "night" ? 22 : hour;
-    const L = dayLight(new Date(2000, 0, 1, lightHour, timeMode === "auto" ? this.now.getMinutes() : 0));
+    const timeMode = this.timeMode = TIME_MODES.includes(shared("stoneage.timeMode")) ? shared("stoneage.timeMode") : "auto";
+    const [lightHour, lightMin] = { morning: [7, 0], day: [12, 0], sunset: [18, 15], night: [22, 0] }[timeMode] ?? [hour, this.now.getMinutes()];
+    const L = this.lightNow = dayLight(new Date(2000, 0, 1, lightHour, lightMin));
+    U.QUALITY.mode = ["low", "balanced", "high"].includes(shared("stoneage.quality")) ? shared("stoneage.quality") : "balanced";
     // wall torches burn only when the room is dark enough (dusk, night, dawn); by day they stand unlit
     this.torchLit = L.torch >= 0.5;
     const dark = L.dark;
@@ -1425,7 +1645,7 @@ export default class Office extends View {
     // Depth: everything standing on the floor is drawn back to front by where its feet are, so whoever walks
     // behind a desk or the couch is hidden by it and whoever walks in front covers it. At a desk: chair, the
     // person sitting on it, then the desk.
-    const floor = [
+    const floorItems = [
       ...desks.flatMap((d) => [{ y: d.y - 0.3, el: d.chair }, { y: d.y, el: d.el }]),
       ...people.map((p) => ({ y: p.y, el: p.el })),
       ...this.lounge(g, pizzaHere, when, roast),
@@ -1438,7 +1658,10 @@ export default class Office extends View {
       ...["baby", "mammoth"].filter((k) => k !== "baby" || this.babyHere()).map((k) => this.critter(k, g, cx)).filter(Boolean),
       ...this.visitorMom(g, now, cx),
       ...[this.tortoise(g, now, cx)].filter(Boolean),
-    ].sort((a, b) => a.y - b.y);
+    ];
+    const floor = depthSort(floorItems);
+    // the depths walkers can cross (furniture fronts, standing people): leg() redraws when one is crossed
+    this.depthLines = [...new Set(floor.filter((o) => !o.ui).map((o) => Math.round(o.y * 2) / 2))];
 
     const hovered = here.find((a) => a.address === this.hovered);
     this.started = true;
@@ -1449,16 +1672,17 @@ export default class Office extends View {
         ...this.room(W, H, g, L.sky, list, all, now, when),
         ...this.groundShadows(g),
         ...floor.filter((o) => !o.ui).map((o) => o.el),
-        ...this.waterJet(),
+        ...this.waterJet(W, H),
         ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchLit ? this.torchPts ?? [] : [],
-          windows: this.windowRects ?? [], fires: this.fireLights(g) }),
-        ...(dark ? this.night(W, H, g, byDesk, deskCount, when) : []),
+          windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
+          lamp: g.at.lamp != null ? { x: g.at.lamp + A.w("floorlamp") / 2, y: g.floorY - A.h("floorlamp") + 8 * S } : null }),
         ...floor.filter((o) => o.ui).map((o) => o.el),
         ...this.labels(g, byDesk, deskCount),
+        ...(this.compactBoard ? [this.compactBoard] : []),
         ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
         ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
         ...(list.length ? [] : [this.sign(W, g)]),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton()]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), ...this.pagerButtons(g)]),
       ]);
   }
 
@@ -1518,7 +1742,7 @@ export default class Office extends View {
     const clockX = zoneX - A.w("clock-cat") - 16;
     // (a nest beside the portrait sits in the portrait's own slot gap; only a free-standing nest reserves wall)
     const nestBusy = g.at.birdnest != null && !g.nestByPortrait ? [[g.at.birdnest - 14, g.at.birdnest + A.w("w-birdnest") + 14]] : [];
-    const busy = [...nestBusy, [g.doorX - 14, g.doorX + A.w("door") + (g.at.umbrellas == null ? 14 : A.w("umbrellas") + 6 * S + 14)], [clockX - 14, zoneX + 164 + (A.SIZE["w-tally"] ? A.w("w-tally") + 10 : 0)]];
+    const busy = [...nestBusy, [g.doorX - 14, g.doorX + A.w("door") + (g.at.hearth != null ? A.w("hearth") + 4 * S + 14 : g.at.umbrellas == null ? 14 : A.w("umbrellas") + 6 * S + 14)], [clockX - 14, zoneX + 164 + (A.SIZE["w-tally"] ? A.w("w-tally") + 10 : 0)]];
     const furniture = [...WALL_FURNITURE];
     const base = g.wallBase + 2 * S;
     let pictures = 0, windows = 0;
@@ -1534,7 +1758,7 @@ export default class Office extends View {
           els.push(D.against(furniture.shift(), x, base));
           x += A.w(name) + 16;
         } else if (x + 120 < W - 8) {
-          this.windowRects.push({ x, y: 18, w: 120, h: winH });
+          this.windowRects.push({ x, y: 18, w: 120, h: winH, k: this.sliceAt(x, W) });
           els.push(D.windowPane(x, 18, 120, winH, s, weather, this.sliceAt(x, W), this.windowLife(this.sliceAt(x, W), s, 120, winH)));
           x += 136;
         } else break;
@@ -1543,9 +1767,15 @@ export default class Office extends View {
       if (x + 120 > W - 8) break;
       if (k % 2 === 1 && specials.length) els.push(specials.shift()(x));
       else if (k % 5 === 4) {
-        const pic = PICTURES[pictures++ % PICTURES.length];
-        els.push(D.picture(x + 60 - A.w(pic[0]) / 2, 22, pic));
-      } else { this.windowRects.push({ x, y: 18, w: 120, h: winH }); els.push(D.windowPane(x, 18, 120, winH, s, weather, this.sliceAt(x, W), this.windowLife(this.sliceAt(x, W), s, 120, winH))); }
+        // the picture slots take turns: one banner (hand print, then sun), a cave painting, the other banner…
+        // single banners, each centred in its own slot, so they hang apart with wall between them
+        const turn = pictures++ % 4, banner = turn === 0 ? "w-banner-hand" : turn === 2 ? "w-banner-sun" : null;
+        if (banner && A.SIZE[banner]) els.push(A.still(banner, x + 60 - A.w(banner) / 2, 14 + A.h(banner)));
+        else {
+          const pic = PICTURES[Math.floor(turn / 2) % PICTURES.length];
+          els.push(D.picture(x + 60 - A.w(pic[0]) / 2, 22, pic));
+        }
+      } else { this.windowRects.push({ x, y: 18, w: 120, h: winH, k: this.sliceAt(x, W) }); els.push(D.windowPane(x, 18, 120, winH, s, weather, this.sliceAt(x, W), this.windowLife(this.sliceAt(x, W), s, 120, winH))); }
       const gap = x + 170;
       if (!busy.some(([a, b]) => gap + 30 > a && gap - 30 < b) && gap + 30 < g.end)
         // (wall torches now hang between the desks, see sconces())
@@ -1553,7 +1783,7 @@ export default class Office extends View {
       // Past the room's right edge the wall packs tight again.
       x = x + 220 > g.end - 60 ? Math.max(x + 136, g.end + 12) : x + 220;
     }
-    els.push(...this.windowLight(g, H, s));
+    els.push(...backLight(this.lightNow, { W, H, S, wallBottom: g.wallBottom, windows: this.windowRects ?? [], motion: !this.reducedMotion }));
     els.push(D.door(g.doorX, g.wallBase, now < (this.doorUntil ?? 0), this.torchLit));
     if (g.at.umbrellas != null) els.push(D.against("umbrellas", g.at.umbrellas, base));
     els.push(D.clock(clockX, 6, this.now));
@@ -1561,7 +1791,10 @@ export default class Office extends View {
     const napping = list.filter((a) => this.at[a.address]?.spot === "couch").length;
     const interns = list.reduce((n, a) => n + descendants(all, a.address).length, 0);
     if (A.SIZE["w-tally"]) els.push(this.tallyStone(zoneX + 160, 18));
-    els.push(D.whiteboard(zoneX, 14, [
+    // On a short wall (sprite scale 1) the board is one compact line of counts in the UI layer, top right under
+    // the button row (drawn above the wall pieces, never covered by the bird cage), and when the machine corner is
+    // compact too it carries the three machines' status dots (their tablets would hang onto the floor).
+    const boardRows = [
       ["#4a90e0", `ÇALIŞAN   ${count("working")}`],
       ["#4faa68", `BİTEN     ${count("done")}`],
       ["#e86a6a", `BEKLEYEN  ${count("blocked")}`],
@@ -1570,8 +1803,17 @@ export default class Office extends View {
       ["#e08a4f", `STAJYER   ${interns}`, interns > 0],
       ["#e8604f", "ŞÖLEN!!", Boolean(this.party)],
       ["#3fb5a4", `ORCA İŞÇİ ${this.orcaBusy ?? 0}`, (this.orcaBusy ?? 0) > 0],
-    ]));
+    ];
+    this.compactBoard = null;
+    if (S < 2) {
+      const tm = this.machinesOn && g.machinesCompact ? readPulse(this.pulse) : null;
+      const dots = tm ? MACHINES.map((m) => [U.LEVEL[tm[m].level] ?? U.LEVEL.unknown, m.slice(2).toUpperCase()]) : [];
+      // right-aligned inside the scene's own width (not the window's edge)
+      this.compactBoard = div().absolute().left(0).top(28).w(W - 6).flex().justify_end()
+        .child(D.whiteboard(null, 0, true, [...boardRows, ...dots]));
+    } else els.push(D.whiteboard(zoneX, 14, false, boardRows));
     els.push(...this.sconces(g));
+    els.push(...this.furnishWall(g, W));
     // A pterodactyl glides past the cave openings every so often.
     els.push(...(this.birdNow ?? []));
     // A robot vacuum doing laps along the baseboard.
@@ -1601,6 +1843,15 @@ export default class Office extends View {
       const known = !["unknown", "offline"].includes(st.level);
       return [m, { ...st, up: st.level !== "offline", known, busy: ["active", "high", "warning", "running", "failed"].includes(st.level), info: info(m, st) }];
     }));
+    // compact corner (no room for the machine sprites): their three tablets, one line each, stacked
+    // compact corner on a short wall: the status board carries the machines' dots (room())
+    if (g.machinesCompact && this.machinesOn && S < 2) return [];
+    // compact corner on a tall wall: the three tablets stacked UP the wall from its foot (never onto the floor)
+    if (g.machinesCompact && this.machinesOn) return MACHINES.map((m, k) => {
+      const st = state[m];
+      return { ui: true, y: 0, el: div().absolute().left(g.tabletsX).w(70).flex().justify_end().top(g.wallBottom - 4 * S - (MACHINES.length - k) * 22)
+        .child(U.tablet(m.slice(2).toUpperCase(), "", st.level, st.known ? st.models ?? 0 : 0)) };
+    });
     return MACHINES.flatMap((m) => {
       const x = g.at[m], f = g.base[m];
       if (x == null) return [];
@@ -1616,8 +1867,8 @@ export default class Office extends View {
         // offline: greyed out; unknown (probe silent or unreadable): half-faded, caption says so
         { y: f, el: A.still(name, x, f, S * k).when(!st.up, (el) => el.opacity(0.35)).when(st.up && !st.known, (el) => el.opacity(0.6)) },
         // a stone tablet above it (name / reading in its state colour), drawn in the label layer above the light
-        { ui: true, y: f + 0.01, el: div().absolute().left(x - 6 * S).top(back ? f - mh - 15 * S : f + 1 * S).w(mw + 12 * S).flex().justify_center()
-          .child(U.tablet(label, S >= 2 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0)) },
+        { ui: true, y: f + 0.01, el: div().absolute().left(Math.round(g.mSlot[m]?.x ?? x)).top(back ? f - mh - 15 * S : f + 1 * S).w(Math.round(g.mSlot[m]?.w ?? mw)).flex().justify_center()
+          .child(U.tablet(label, S >= 2 && (g.mSlot[m]?.w ?? 0) >= 86 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0, st.known && st.gpu != null ? st.gpu / 100 : null)) },
       ];
     });
   }
@@ -1659,6 +1910,10 @@ export default class Office extends View {
       const w = A.w("counter"), h = A.h("counter"), stage = this.grill?.stage;
       out.push({ x: g.at.counter + w / 2, y: g.base.counter - h * 0.55, floor: g.base.counter + 2 * S, r: 24 * S, k: stage === "fire" ? 2 : 0.9 });
     }
+    if (g.at.hearth != null) {
+      const w = A.w("hearth"), h = A.h("hearth");
+      out.push({ x: g.at.hearth + w * 0.45, y: g.base.hearth - h * 0.3, floor: g.base.hearth + 3 * S, r: 26 * S, k: 1.2 });
+    }
     const kx = g.at["m-tengri"];
     if (kx != null) {
       const st = readPulse(this.pulse)["m-tengri"].level;
@@ -1669,13 +1924,40 @@ export default class Office extends View {
     return out;
   }
 
+  // The cosy cave: a log beam along the ceiling with ivy hanging from it, and a plank shelf of books, scrolls and
+  // potions on the wall above every desk column (between the torches, below the windows).
+  furnishWall(g, W) {
+    const S = g.S, els = [];
+    if (A.SIZE["w-shelf-books"]) {
+      for (const i of g.deskIdx) {
+        const name = i % 2 ? "w-shelf-potions" : "w-shelf-books";
+        const cx = g.deskCenter(i);
+        els.push(A.still(name, cx - A.w(name) / 2, g.wallBottom - 3 * S));
+      }
+    }
+    if (A.SIZE["w-beam"]) {
+      const bw = A.w("w-beam"), bh = A.h("w-beam");
+      for (let x = -bw / 3; x < W; x += bw - 2) els.push(A.still("w-beam", x, bh));
+      // ivy only where it hides nothing: the two corners and the outer edges of the windows (never over a sign)
+      const keepClear = [[g.zoneX - 40, g.zoneX + 200], ...(this.portraitAt != null ? [[this.portraitAt - 20, this.portraitAt + 160]] : [])];
+      const spots = [8 * S, W - 8 * S, ...(this.windowRects ?? []).flatMap((r, j) => [j % 2 ? r.x + r.w - 4 : r.x + 4])]
+        .filter((x) => !keepClear.some(([a, b]) => x > a && x < b));
+      if (A.SIZE["w-vines1"]) spots.forEach((x, j) => {
+        const name = j % 2 ? "w-vines2" : "w-vines1";
+        els.push(A.still(name, Math.round(x - A.w(name) / 2), bh - 2 * S + A.h(name)));
+      });
+    }
+    return els;
+  }
+
   sconces(g) {
     const S = g.S;
-    const n = Math.max(this.deskCount ?? MIN_DESKS, MIN_DESKS);
-    const tw = A.w("w-torch"), th = A.h("w-torch");
+    const th = A.h("w-torch");
     const base = g.wallBottom - 14 * S; // bottom of the bracket, same for every torch
+    // between every second pair of the page's desk columns, plus one before the first and after the last
+    const n = g.deskIdx.length, c0 = g.deskCenter(g.deskIdx[0]), col = g.slot || D2.unit * S * 0.7;
     const xs = [];
-    for (let i = 0; i <= n; i += 2) xs.push(g.zones.xA + i * g.slot);
+    for (let k = 0; k <= n; k += 2) xs.push(Math.round(c0 - col / 2 + k * col));
     // (their light, and its flicker, is drawn by light.js over the room, from these flame points)
     this.torchPts = xs.map((cx) => ({ x: cx, y: base - th * 0.85 }));
     const name = this.torchLit || !A.SIZE["w-torch-off"] ? "w-torch" : "w-torch-off";
@@ -1715,7 +1997,7 @@ export default class Office extends View {
       .child(A.still("w-tally", 0, h))
       .children(marks)
       .when(fresh, (el) => el.children([0, 1, 2].map((k) => div().absolute().left(face.x + face.w / 2 + (k - 1) * 3 * S)
-        .size(2 * S).rounded_full().bg("#d8d2c6").top(face.y + face.h / 2 + k * 2 * S).loop("opacity", { from: 0, to: 0.9, period: 700 + k * 120 }))))
+        .size(2 * S).rounded_full().bg("#d8d2c6").top(face.y + face.h / 2 + k * 2 * S).map((e) => M.loop(e, "opacity", { from: 0, to: 0.9, period: 700 + k * 120 })))))
       .when(t.y != null, (el) => el.child(div().absolute().left(0).top(h - 1).w(w).flex().justify_center().text_size(9).font_bold()
         .text_color("#e8dfcf").child(`dün: ${t.y}`)));
   }
@@ -1791,6 +2073,18 @@ export default class Office extends View {
     });
   }
 
+  // The open-floor point the tortoise sweeps a mess from: the mess itself, unless it lies inside a piece of furniture's
+  // footprint (then the nearest open floor beside it, in front first).
+  cleanSpot(m) {
+    const F = this.floor;
+    if (!F) return m;
+    const p = { x: Math.max(2, Math.min(F.W - 2, m.x)), y: F.clampY(m.y) };
+    // (the floor's own test: its grid cells, not just the furniture rectangles — a cell can be closed by a piece
+    // whose rectangle only touches it, and the walker would then be sent to some spot beside it)
+    if (F.freeAt(p.x, p.y, [])) return p;
+    return F.openSpotNear(p, []) ?? p;
+  }
+
   // The cleaning tortoise: waits in the bottom-left corner; when anything is spilled it walks over
   // (shortest free path, like everyone), sweeps it up, takes the next nearest mess, then goes home.
   tortoise(g, now, cx) {
@@ -1804,17 +2098,33 @@ export default class Office extends View {
     const mess = this.mess ?? [];
     if (c.target && !mess.some((m) => m.id === c.target)) { c.target = null; c.sweepUntil = 0; }
     const pos = this.at.tortoise ? this.posOf(this.at.tortoise, now) : dock;
-    if (!c.target && mess.length)
-      c.target = [...mess].sort((a, b) => Math.hypot(a.x - pos.x, a.y - pos.y) - Math.hypot(b.x - pos.x, b.y - pos.y))[0].id;
+    const ready = mess.filter((x) => !(c.skip?.[x.id] > now));
+    if (!c.target && mess.length && !ready.length) this.wakeAt("tortoise-skip", Math.min(...mess.map((x) => c.skip[x.id])), cx);
+    if (!c.target && ready.length)
+      c.target = [...ready].sort((a, b) => Math.hypot(a.x - pos.x, a.y - pos.y) - Math.hypot(b.x - pos.x, b.y - pos.y))[0].id;
     const m = mess.find((x) => x.id === c.target);
-    const at = m ? this.walk("tortoise", `mess-${m.id}`, m.x, m.y, 0.05, cx) : this.walk("tortoise", "dock", dock.x, dock.y, 0.05, cx);
-    const walking = now < at.until || at.waitUntil;
+    // Where it sweeps from: the mess itself on open floor, else the nearest open floor beside it (a puddle under the
+    // grill, crumbs under a desk: furniture it cannot walk into). Reached when it stands within a few px of that.
+    const reach = m ? this.cleanSpot(m) : null;
+    const at = m ? this.walk("tortoise", `mess-${m.id}`, reach.x, reach.y, 0.05, cx) : this.walk("tortoise", "dock", dock.x, dock.y, 0.05, cx);
+    const here = this.posOf(at, now);
+    const arrived = m && now >= at.until && Math.hypot(here.x - reach.x, here.y - reach.y) < 6 * S;
+    const walking = m ? !arrived : now < at.until || at.waitUntil;
+    if (m && !arrived && now >= at.until) {
+      // never stuck on one mess: its walk is over but it is not there (the way stays blocked) — after 12 s of that,
+      // this mess waits 30 s and the next one is taken (a slow walk across the room never counts as stuck)
+      c.since ??= now;
+      if (!c.sweepUntil && now - c.since > 12000) {
+        c.skip = { ...(c.skip ?? {}), [m.id]: now + 30000 }; c.target = null; c.since = null;
+        cx.timer.after(30, (cx) => cx.notify());
+      } else this.wakeAt("tortoise-stuck", c.since + 12050, cx);
+    } else c.since = null;
     let doing = walking ? "walk" : "idle";
     if (m && !walking) {
       if (!c.sweepUntil) { c.sweepUntil = now + 2600; cx.timer.after(2630, (cx) => cx.notify()); }
       if (now >= c.sweepUntil) {
         this.mess = mess.filter((x) => x.id !== m.id);
-        c.target = null; c.sweepUntil = 0;
+        c.target = null; c.sweepUntil = 0; c.since = null;
         cx.timer.after(30, (cx) => cx.notify());
       }
       doing = "sweep";
@@ -1832,7 +2142,7 @@ export default class Office extends View {
       .children([...this.fxEls(this.fxFor("tortoise"), box * S, box * S, S), this.talkBubble("tortoise", 2 * S, box)].filter(Boolean))
       .cursor_pointer().on_click((_e, cx) => this.poke("tortoise", "tortoise", cx))
       .when(doing === "idle", (el) => el.child(div().absolute().left((box / 2 + 6) * S).top(4 * S).text_size(9).font_bold()
-        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 1100)));
+        .text_color("#8b78d6").map((e) => M.frames(e, ["z", "zz", "zzz", ""], 1100))));
     return { y: at.cy + 0.05, el };
   }
 
@@ -1860,6 +2170,7 @@ export default class Office extends View {
       ...(at.tree == null ? [] : [{ y: base.tree, el: A.still("cattree", at.tree, base.tree) },
         { y: base.tree + 5 * S, el: A.still("t-catbowl", at.tree - 6 * S, base.tree + 5 * S) }]),
       // the tall potted trees: drawn centred on their pot (footprint), fronds spreading above
+      ...(at.hearth == null ? [] : [{ y: base.hearth, el: A.still("hearth", at.hearth, base.hearth) }]),
       ...(at.plantL == null ? [] : [{ y: base.plantL, el: A.still("fig", at.plantL + A.w("fig") * 0.225 - A.w("fig") / 2, base.plantL) }]),
       ...(at.plantS == null || !A.SIZE["palm"] ? [] : [{ y: base.plantS, el: A.still("palm", at.plantS + A.w("palm") * 0.2 - A.w("palm") / 2, base.plantS) }]),
       ...(at.tortoisehome == null ? [] : [{ y: base.tortoisehome - 4 * S, el: A.still("t-tortoisehome", at.tortoisehome, base.tortoisehome) }]),
@@ -1875,6 +2186,14 @@ export default class Office extends View {
   groundShadows(g) {
     const S = g.S;
     const els = [A.still("rug", g.coolerX + A.w("cooler") / 2 - A.w("rug") / 2, g.base.cooler + 8 * S), ...this.messEls()];
+    // a woven rug under every desk, the two patterns taking turns
+    if (A.SIZE["rug-red"]) for (const i of g.deskIdx) {
+      // same slant as the desk above it (the rug art runs the other way, so it is mirrored for unmirrored desks),
+      // centred under the desk and its stool
+      const d = g.deskPos(i), base = i % 2 ? "rug-rust" : "rug-red", name = mirrored(i) ? base : `${base}-l`;
+      const cx = d.x + (mirrorX(i, D2.seat - 7, D2.deskX + D2.w - D2.seat + 7) + (D2.deskX + D2.w - D2.seat + 7) / 2) * S;
+      els.push(A.still(name, cx - A.w(base) / 2, d.y + 9 * S));
+    }
     for (const p of this.floor?.props ?? [])
       els.push(...U.contactShadow(p.x - 2 * S, p.base, p.w + 4 * S, S));
     return els;
@@ -1891,8 +2210,8 @@ export default class Office extends View {
     const seat = A.SIZE["t-seat"] ? "t-seat" : "t-stool";
     if (sitting || !A.SIZE[seat]) return div();
     // centred where the seat is in the seated sprites (2.5 px left of the sitter's anchor)
-    const sx = pos.x + (D2.seat - 2.5) * A.S;
-    return A.still(seat, sx - A.w(seat) / 2, pos.y);
+    const sx = pos.x + mirrorX(i, D2.seat - 2.5) * A.S;
+    return A.still(mirrored(i) && A.SIZE[seat] ? `${seat}-l` : seat, sx - A.w(seat) / 2, pos.y);
   }
 
 
@@ -1908,7 +2227,8 @@ export default class Office extends View {
     const done = st === "done" && !away;
     const name = A.SIZE["desk-ang-a"] ? (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b") : i % 2 === 0 ? "desk-side-a" : "desk-side-b";
     const dh = (A.SIZE[name]?.[1] ?? D2.h);
-    const dx = D2.deskX * S, boxH = D2.h * S + 30 * S;
+    const flip = mirrored(i), dw = A.SIZE[name] ? A.w(name) / S : D2.w;
+    const dx = mirrorX(i, D2.deskX, dw) * S, boxH = D2.h * S + 30 * S;
     const floor = boxH - 6 * S; // the desk's feet inside this box
     const surf = floor - D2.surface * S;
     const tablets = i === this.tabletDesk() && A.SIZE["t-tablet"]
@@ -1916,8 +2236,11 @@ export default class Office extends View {
     return div().id(`desk-${i}`).absolute().left(pos.x).top(pos.y - floor).w(D2.unit * S).h(boxH + 18)
       .when(Boolean(a?.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
       .children([
-        A.still(A.SIZE[name] ? name : A.deskOf(i), dx, floor),
-        this.screen2(away ? "idle" : st, away, dx, floor, dh),
+        A.still(A.SIZE[name] ? (flip ? `${name}-l` : name) : A.deskOf(i), dx, floor),
+        // a few things of their own on the desk's far corner (books with a crystal, or a star stone and ink pot)
+        ...(A.SIZE["t-clutter-books"] ? [A.still(i % 2 ? "t-clutter-star" : "t-clutter-books",
+          flip ? dx + (dw - 2) * S - A.w("t-clutter-books") : dx + 2 * S, surf + 1 * S)] : []),
+        this.screen2(away ? "idle" : st, away, flip ? dx + (dw - D2.screen[0] * 2 - D2.screen[2]) * S : dx, floor, dh),
         ...Array.from({ length: tablets }, (_, k) => A.still("t-tablet", dx + 10 * S, surf + 4 * S - k * 2.5 * S)),
         ...(done ? [this.ding(dx + 20 * S, floor - dh * S - 10 * S), ...this.confetti(a.address, floor)] : []),
       ]);
@@ -1930,12 +2253,12 @@ export default class Office extends View {
     const el = div().absolute().left(dx + sx * S).top(floor - dh * S + sy * S).w(sw * S).h(sh * S).overflow_hidden().rounded(S);
     if (st === "working") return el.children(CODE.map((c, k) =>
       div().absolute().left(S * (k % 2 === 0 ? 1 : 2)).top(S * (1 + 2.6 * k)).h(S * 1.2).rounded(S).bg(c)
-        .loop("width", { from: 1.5 * S, to: S * (10 - (k % 2) * 3), period: 700 + k * 260, easing: "linear" })));
+        .map((e) => M.loop(e, "width", { from: 1.5 * S, to: S * (10 - (k % 2) * 3), period: 700 + k * 260, easing: "linear" }))));
     if (st === "blocked") return el.bg("#5a2233").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#ff8a8a")
-      .child("!").loop("opacity", { from: 0.4, to: 1, period: 700 });
+      .child("!").map((e) => M.loop(e, "opacity", { from: 0.4, to: 1, period: 700 }));
     if (st === "done") return el.bg("#1f4a36").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#8af0a8").child("✓");
     return el.when(screensaver, (e) => e.child(div().absolute().top(S * 5).size(S * 2).rounded_full().bg("#7fb8f0")
-      .loop("left", { from: S, to: S * 9, period: 5000 })));
+      .map((e) => M.loop(e, "left", { from: S, to: S * 9, period: 5000 }))));
   }
 
 
@@ -1946,12 +2269,12 @@ export default class Office extends View {
     const el = div().absolute().left(mx + sx * S).top(surf - sy * S).w(sw * S).h(sh * S).overflow_hidden();
     if (st === "working") return el.children(CODE.map((c, k) =>
       div().absolute().left(S * (k % 2 === 0 ? 2 : 4)).top(S * (1.5 + 3 * k)).h(S * 1.5).rounded(S).bg(c)
-        .loop("width", { from: 2 * S, to: S * (17 - (k % 2) * 4), period: 700 + k * 260, easing: "linear" })));
+        .map((e) => M.loop(e, "width", { from: 2 * S, to: S * (17 - (k % 2) * 4), period: 700 + k * 260, easing: "linear" }))));
     if (st === "blocked") return el.bg("#5a2233").flex().items_center().justify_center().text_size(7 * S).font_bold().text_color("#ff8a8a")
-      .child("!").loop("opacity", { from: 0.4, to: 1, period: 700 });
+      .child("!").map((e) => M.loop(e, "opacity", { from: 0.4, to: 1, period: 700 }));
     if (st === "done") return el.bg("#1f4a36").flex().items_center().justify_center().text_size(6.5 * S).font_bold().text_color("#8af0a8").child("✓");
     return el.when(screensaver, (e) => e.child(div().absolute().top(S * 6).size(S * 2).rounded_full().bg("#7fb8f0")
-      .loop("left", { from: S * 2, to: S * 19, period: 5000 })));
+      .map((e) => M.loop(e, "left", { from: S * 2, to: S * 19, period: 5000 }))));
   }
 
   sticky(branch, left, top) {
@@ -1963,7 +2286,7 @@ export default class Office extends View {
 
   ding(left, top) {
     return div().absolute().left(left).top(top).text_size(10).font_bold().text_color("#d99a1e")
-      .child("ding!").loop("opacity", { from: 0, to: 1, period: 640 });
+      .child("ding!").map((e) => M.loop(e, "opacity", { from: 0, to: 1, period: 640 }));
   }
 
   // Paper falling over the desk, for as long as the news is unread.
@@ -1977,9 +2300,9 @@ export default class Office extends View {
       // Fluttering in place at scattered heights (a vertical loop would make the paper fly back up).
       const y = floor - (8 + ((r >>> 7) % 66)) * S;
       return div().absolute().left(x).top(y).w(2 * S).h(k % 3 === 0 ? 4 * S : 2 * S).rounded(S / 2).bg(CONFETTI[k % CONFETTI.length])
-        .loop("left", { from: x - 4, to: x + 4, period: 500 + ((r >>> 5) % 400) })
-        .loop("top", { from: y - 2 * S, to: y + 2 * S, period: 900 + ((r >>> 3) % 600) })
-        .loop("opacity", { from: 0.5, to: 1, period: 700 + ((r >>> 9) % 500) });
+        .map((e) => M.loop(e, "left", { from: x - 4, to: x + 4, period: 500 + ((r >>> 5) % 400) }))
+        .map((e) => M.loop(e, "top", { from: y - 2 * S, to: y + 2 * S, period: 900 + ((r >>> 3) % 600) }))
+        .map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 700 + ((r >>> 9) % 500) }));
     });
   }
 
@@ -1994,7 +2317,7 @@ export default class Office extends View {
 
   plate(a) {
     const focused = a.focused;
-    return U.plank(focused).max_w((A.SLOT - 8) * A.P)
+    return U.plank(focused).max_w(this.g?.plateMax ?? (A.SLOT - 8) * A.P)
       .child(div().size(6).flex_none().rounded_full().bg(U.STATUS[a.status] ?? U.STATUS.idle))
       .child(this.spaceTile(a.space))
       .when(remote(a.address), (el) => el.child(div().flex_none().text_size(9).child("🎧")))
@@ -2013,7 +2336,7 @@ export default class Office extends View {
     if (!kids.length) return [];
     const S = g.S;
     const pos = g.deskPos(this.desk[a.address]);
-    const x0 = pos.x + D2.deskX * S;
+    const x0 = g.deskRect(this.desk[a.address]).left;
     const seat = (INTERN_H - 9) * S; // sitting on the stool
     const shown = kids.slice(0, 3);
     const els = shown.map((k, i) => {
@@ -2028,9 +2351,9 @@ export default class Office extends View {
         .children([
           A.still("t-stool", (INTERN_W * S - A.w("t-stool")) / 2, INTERN_H * S),
           A.still(`${name}-l`, (INTERN_W * S - A.w(name)) / 2, seat)
-            .when(busy, (el) => el.loop("top", { from: top, to: top - 1.5, period: 260 + i * 40 })),
+            .when(busy, (el) => el.map((e) => M.loop(e, "top", { from: top, to: top - 1.5, period: 260 + i * 40 }))),
           ...(busy ? [A.still("t-laptop", -2 * S, seat + S)] : []),
-          ...(stuck ? [this.bubble(top - 18, "#e05252", INTERN_W).child("!").loop("opacity", { from: 0.5, to: 1, period: 700 })] : []),
+          ...(stuck ? [this.bubble(top - 18, "#e05252", INTERN_W).child("!").map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 700 }))] : []),
         ]);
     });
     if (kids.length > shown.length)
@@ -2055,7 +2378,7 @@ export default class Office extends View {
       const cap = A.still("t-gradcap", (INTERN_W * S - A.w("t-gradcap")) / 2, INTERN_H * S - A.h(gr.name) + 5 * S);
       if (now < gr.start + GRAD_BOW) {
         return [{ y: gr.y + 3 * S, el: box(gr.x, gr.y + 3 * S)
-          .child(div().absolute().size_full().children(this.intern(gr.name, -1, [cap])).loop("top", { from: 0, to: 2 * S, period: 900 }))
+          .child(div().absolute().size_full().children(this.intern(gr.name, -1, [cap])).map((e) => M.loop(e, "top", { from: 0, to: 2 * S, period: 900 })))
           .child(this.bubble(INTERN_H * S - A.h(gr.name) - 26, "#5b4a5e", INTERN_W).child("🎓 thx!")) }];
       }
       const at = this.walk(`grad:${k}`, "door", g.door.x - (INTERN_W / 2) * S, g.door.y, WALK_SPEED, cx, { x: gr.x, y: gr.y });
@@ -2063,7 +2386,7 @@ export default class Office extends View {
       return [{ y: at.cy + 0.1, el: box(at.x, at.y)
         .transition("left", { duration: at.dur, easing: "linear" }).transition("top", { duration: at.dur, easing: "linear" })
         .child(div().absolute().size_full().children(this.intern(gr.name, at.face ?? -1, [cap]))
-          .loop("top", { from: 0, to: -3 * S, period: 240 })) }];
+          .map((e) => M.loop(e, "top", { from: 0, to: -3 * S, period: 240 }))) }];
     });
   }
 
@@ -2105,7 +2428,7 @@ export default class Office extends View {
       // Walked every frame, so a walker that had to wait (busy doorway) tries again; given up after 90 s.
       const at0 = this.at[key];
       const at = at0 ? this.walk(key, "door", g.door.x, g.door.y, WALK_SPEED, cx) : null;
-      if (!at || (now >= at.until && !at.waitUntil) || now - this.leftAt[k] > 90000) {
+      if (!at || (reached(at, now)) || now - this.leftAt[k] > 90000) {
         delete this.leaving[k]; delete this.at[key]; delete this.leftAt[k]; return [];
       }
       const face = at.face ?? -1;
@@ -2127,11 +2450,11 @@ export default class Office extends View {
     const stay = 2000, run = this.delivery;
     const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
     const at = this.walk("courier-tablet", leaving ? "door" : "desk", (leaving ? g.door : goal).x, (leaving ? g.door : goal).y, WALK_SPEED, cx, g.door);
-    if (!leaving && run.arrivedAt == null && at.spot === "desk" && now >= at.until && !at.waitUntil) {
+    if (!leaving && run.arrivedAt == null && at.spot === "desk" && reached(at, now)) {
       run.arrivedAt = now;
       this.wakeAt("tablet-leave", now + stay, cx);
     }
-    if (leaving && at.spot === "door" && now >= at.until && !at.waitUntil) {
+    if (leaving && at.spot === "door" && reached(at, now)) {
       delete this.at["courier-tablet"];
       if ((this.deliveryQueue ?? 0) > 0) { this.deliveryQueue -= 1; this.delivery = { start: now }; this.wakeAt("tablet-next", now + 1500, cx); }
       else this.delivery = null;
@@ -2153,7 +2476,7 @@ export default class Office extends View {
     const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
     const goal = leaving ? g.door : counter;
     const at = this.walk("courier", leaving ? "door" : "counter", goal.x, goal.y, WALK_SPEED, cx, g.door);
-    if (!leaving && run.arrivedAt == null && at.spot === "counter" && now >= at.until && !at.waitUntil) {
+    if (!leaving && run.arrivedAt == null && at.spot === "counter" && reached(at, now)) {
       run.arrivedAt = now;
       this.wakeAt("courier-swap", now + stay / 2, cx);
       this.wakeAt("courier-leave", now + stay, cx);
@@ -2164,7 +2487,7 @@ export default class Office extends View {
       this.setGrill({ stage: "raw", since: now });
       this.say([{ who: "courier", text: "taze et geldi! çiğ, pişmesini bekleyin 🥩", delay: 0 }], cx);
     }
-    if (leaving && at.spot === "door" && now >= at.until && !at.waitUntil) { this.courierRun = null; delete this.at.courier; return []; }
+    if (leaving && at.spot === "door" && reached(at, now)) { this.courierRun = null; delete this.at.courier; return []; }
     const walking = now < at.until;
     const face = walking ? at.face : 1;
     return [{ y: at.cy + 0.1, el: this.walkerBox("courier", at).cursor_pointer().on_click((_e, cx) => this.poke("courier", "courier", cx))
@@ -2177,7 +2500,7 @@ export default class Office extends View {
   person(a, at, g, placeFace, tab, alarmed) {
     const S = g.S;
     const who = this.who[a.address];
-    const napping = at.spot === "couch";
+    const napping = at.spot === "couch" && !at.alt; // (beside a taken couch seat they stand and wait)
     const walking = Date.now() < at.until;
     const face = walking ? at.face ?? 1 : placeFace;
     const st = a.status;
@@ -2186,8 +2509,15 @@ export default class Office extends View {
     const eating = at.spot === "pizza" && this.grill?.stage === "cooked" && A.ANIM[`p-${who}-eat`];
     const carryingBaby = walking && this.babyScene?.momAddr === a.address && this.babyScene.phase === "carry" && A.ANIM[`p-${who}-carry`];
     const pf = !walking ? this.fxFor(`p:${a.address}`) : null;
+    // Typing only at one's own desk. Anyone standing elsewhere (the game at the jar, beside a taken seat, waiting
+    // for a way) holds a mug like the people chatting at the jar — never typing in mid-air.
+    const atDesk = at.spot === "desk";
+    const G = this.rps, rpsWinner = at.spot === "rps" && G && G.winner === a.address && ["loser", "final"].includes(G.phase);
     let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}` : napping ? "nap"
-      : st === "done" ? "cheer" : st === "blocked" ? "help" : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? "typeside" : "type") : "help";
+      : rpsWinner ? "cheer"
+      : st === "done" ? "cheer" : st === "blocked" ? "help"
+      : !atDesk ? `drink${side}`
+      : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? (this.desk[a.address] != null && mirrored(this.desk[a.address]) ? "typeside-l" : "typeside") : "type") : "help";
     if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${["cheer", "help"].includes(pf.anim) ? "" : side}`])
       doing = ["cheer", "help"].includes(pf.anim) ? pf.anim : `${pf.anim}${side}`;
     // Typing is a seated pose: up on the chair's seat, feet dangling.
@@ -2196,11 +2526,11 @@ export default class Office extends View {
     const lift = doing === "type" ? A.CHAIR.rise * S : napping && !walking ? COUCH_LIFT * S : 0;
     let body = A.actor(who, doing);
     if (lift) body = div().absolute().left(0).top(-lift).size_full().child(body);
-    if (alarmed && !walking) body = div().absolute().size_full().child(body).loop("top", { from: 0, to: -2 * S, period: 300 });
+    if (alarmed && !walking) body = div().absolute().size_full().child(body).map((e) => M.loop(e, "top", { from: 0, to: -2 * S, period: 300 }));
     body = this.moveWrap(body, pf, S);
     const sweaty = doing === "type" && tab?.working_since && Date.now() - tab.working_since > SWEAT_AFTER;
     const sweat = sweaty ? [0, 1].map((k) => div().absolute().left((A.BOX_W / 2 + (k ? 9 : -12)) * S).w(2 * S).h(3 * S).rounded(2 * S).bg("#8fd0f5")
-      .top((A.BOX_H - 44 + k * 3) * S - lift).loop("opacity", { from: 0, to: 1, period: 900 + k * 300 })) : []; // beads up and fades, no flying back up
+      .top((A.BOX_H - 44 + k * 3) * S - lift).map((e) => M.loop(e, "opacity", { from: 0, to: 1, period: 900 + k * 300 }))) : []; // beads up and fades, no flying back up
 
     const pal = A.hashOf(a.address);
     const top = (A.BOX_H - A.HEAD) * S - 20 - lift;
@@ -2209,14 +2539,14 @@ export default class Office extends View {
     const said = this.talkBubble(who, top);
     if (said) bubble = said;
     else if (walking) bubble = null;
-    else if (at.spot === "pizza") bubble = this.bubble(top, "#e8604f").frames(rotate(PIZZA_CHAT, pal % PIZZA_CHAT.length), 1800 + (pal % 900));
-    else if (at.spot === "cooler") bubble = this.bubble(top, "#5b4a5e").frames(rotate(CHAT, pal % CHAT.length), 2200 + (pal % 1500));
+    else if (at.spot === "pizza") bubble = this.bubble(top, "#e8604f").map((e) => M.frames(e, rotate(PIZZA_CHAT, pal % PIZZA_CHAT.length), 1800 + (pal % 900)));
+    else if (at.spot === "cooler") bubble = this.bubble(top, "#5b4a5e").map((e) => M.frames(e, rotate(CHAT, pal % CHAT.length), 2200 + (pal % 1500)));
     // sleeping: no speech bubble (nobody is speaking), just small z's drifting beside the head, low enough to
     // stay clear of the whiteboard and signs on the wall above the couch
     else if (napping) bubble = div().absolute().left((A.BOX_W / 2 + 8) * S).top(top + 22 * S).text_size(10).font_bold()
-      .text_color("#b8a8ff").frames(["z", "zZ", "zZz", "zZ"], 900);
-    else if (alarmed) bubble = this.bubble(top, "#e05252").child("HELP!!").loop("opacity", { from: 0.5, to: 1, period: 400 });
-    else if (st === "blocked") bubble = this.bubble(top, "#e05252").child("!").loop("opacity", { from: 0.5, to: 1, period: 700 });
+      .text_color("#b8a8ff").map((e) => M.frames(e, ["z", "zZ", "zZz", "zZ"], 900));
+    else if (alarmed) bubble = this.bubble(top, "#e05252").child("HELP!!").map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 400 }));
+    else if (st === "blocked") bubble = this.bubble(top, "#e05252").child("!").map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 700 }));
     else if (st === "done") bubble = this.bubble(top - 4 * S, "#2f9a50").child("✓");
 
     return this.walkerBox(`person-${a.address}`, at)
@@ -2288,7 +2618,7 @@ export default class Office extends View {
       .children(this.fxEls(this.fxFor("cat"), A.CAT_W * S, A.CAT_H * S, S))
       .cursor_pointer().on_click((e, cx) => (e?.click_count >= 2 ? this.dinoCommand(cx) : this.poke("cat", "cat", cx)))
       .when((onDesk || inNest) && !walking, (el) => el.child(div().absolute().left((A.CAT_W / 2 + 12) * S).top(0).text_size(9).font_bold()
-        .text_color("#8b78d6").frames(["z", "zz", "zzz", ""], 800)))
+        .text_color("#8b78d6").map((e) => M.frames(e, ["z", "zz", "zzz", ""], 800))))
       .children([this.talkBubble("cat", -18, A.CAT_W)].filter(Boolean));
     return { y: up ? (pos ?? g.deskPos(0)).y + 0.05 : at.cy + 0.05, el };
   }
@@ -2315,34 +2645,24 @@ export default class Office extends View {
     return { spot, gx: hop.x, gy: floorY, ex: hop.x, ey: floorY, hop, pts, until: pts[pts.length - 1].t, face: dir, deskI: toI };
   }
 
-  // After dark: the room dims, the floor lamp is on, and busy screens glow.
-  night(W, H, g, byDesk, deskCount, when) {
+  // Where each busy screen is and its state colour (light.js draws the glow after dark).
+  screenLights(g, byDesk) {
     const S = g.S;
     const [sx, sy, sw, sh] = D2.screen;
-    const els = []; // (the night veil itself comes from light.js)
-    // (the garland needs no light of its own at night)
-    if (g.at.lamp != null) {
-      const lx = g.at.lamp + A.w("floorlamp") / 2, ly = g.floorY - A.h("floorlamp") + 8 * S;
-      els.push(div().absolute().left(lx - 34 * S).top(ly - 26 * S).size(68 * S).rounded_full().bg("#ffd98a").opacity(0.16));
-      els.push(div().absolute().left(lx - 18 * S).top(ly - 12 * S).size(36 * S).rounded_full().bg("#ffe2a0").opacity(0.2));
-    }
-    for (let i = 0; i < deskCount; i++) {
+    const out = [];
+    for (const i of g.deskIdx) {
       const a = byDesk[i];
       if (!a || this.at[a.address]?.spot !== "desk" || a.status === "idle") continue;
-      const pos = g.deskPos(i);
-      const dr = g.deskRect(i);
-      // Only a soft round glow centred on the slate screen (no box): anything solid here would sit on top of
-      // whoever walks past the desk, and a rectangle does not match the stone monitors.
+      const pos = g.deskPos(i), dr = g.deskRect(i);
       const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
-      const cx = dr.left + (sx + sw / 2) * S, cy = pos.y - (D2.h - sy - sh / 2) * S;
-      for (const [r, o] of [[sw * 0.85, 0.07], [sw * 0.6, 0.09], [sw * 0.4, 0.11]])
-        els.push(div().absolute().left(cx - r * S).top(cy - r * S).size(2 * r * S).rounded_full().bg(color).opacity(o));
+      out.push({ x: dr.left + (mirrored(i) ? D2.w - sx - sw / 2 : sx + sw / 2) * S, y: pos.y - (D2.h - sy - sh / 2) * S, r: sw * S, color });
     }
-    return els;
+    return out;
   }
 
   // A speech bubble over the middle of a box `boxW` sprite px wide.
-  bubble(top, color, boxW = A.BOX_W) {
-    return U.parchment().absolute().left((boxW * A.S) / 2 - 4).top(top).text_color(color);
+  bubble(top, color, boxW = A.BOX_W, flip = false) {
+    const el = U.parchment().absolute().top(top).text_color(color);
+    return flip ? el.right((boxW * A.S) / 2 - 4) : el.left((boxW * A.S) / 2 - 4);
   }
 }

@@ -455,6 +455,58 @@
   "door-open-day": [
    46,
    59
+  ],
+  "w-beam": [
+   74,
+   9
+  ],
+  "w-vines1": [
+   23,
+   34
+  ],
+  "w-vines2": [
+   28,
+   24
+  ],
+  "w-banner": [
+   19,
+   34
+  ],
+  "w-shelf-books": [
+   46,
+   18
+  ],
+  "w-shelf-potions": [
+   46,
+   17
+  ],
+  "rug-red": [
+   58,
+   39
+  ],
+  "rug-rust": [
+   58,
+   32
+  ],
+  "t-clutter-books": [
+   15,
+   13
+  ],
+  "t-clutter-star": [
+   15,
+   14
+  ],
+  "hearth": [
+   42,
+   39
+  ],
+  "w-banner-hand": [
+   19,
+   34
+  ],
+  "w-banner-sun": [
+   19,
+   34
   ]
  },
  "ANIM": {
@@ -1345,6 +1397,7 @@
   "counter-little",
   "counter-raw",
   "floorlamp",
+  "hearth",
   "m-tamga-alarm",
   "m-tamga-busy",
   "m-tamga-idle",
