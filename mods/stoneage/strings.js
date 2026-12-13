@@ -44,6 +44,11 @@ const TABLE = {
       noBackup: "bilinmiyor", ago: (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} dk önce` : `${Math.round(h)} sa önce`),
       reachable: "erişilebilir", unreachable: "erişilemiyor", window: "gece yedeği 03:30–04:00", collecting: "veri toplanıyor…", close: "kapat",
     },
+    // a Herdr machine (ssh) in the machine corner
+    host: {
+      label: "Herdr", connected: "bağlı", connecting: "bağlanıyor…", unavailable: "bağlantı yok",
+      terms: "Terminaller", count: (a, s) => `${a} ajan · ${s} kabuk`, info: (a, s) => (a + s ? `${a + s} terminal` : "boşta"),
+    },
   },
   en: {
     unknown: "unknown",
@@ -85,6 +90,10 @@ const TABLE = {
       gpuGraph: "GPU %, last 30 min", tempGraph: "°C, last 30 min", upGraph: "reachable, last 30 min", lastBackup: "Last backup",
       noBackup: "unknown", ago: (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : `${Math.round(h)} h ago`),
       reachable: "reachable", unreachable: "unreachable", window: "nightly backup 03:30–04:00", collecting: "collecting…", close: "close",
+    },
+    host: {
+      label: "Herdr", connected: "connected", connecting: "connecting…", unavailable: "not reachable",
+      terms: "Terminals", count: (a, s) => `${a} agent${a === 1 ? "" : "s"} · ${s} shell${s === 1 ? "" : "s"}`, info: (a, s) => (a + s ? `${a + s} terminal${a + s === 1 ? "" : "s"}` : "idle"),
     },
   },
 };

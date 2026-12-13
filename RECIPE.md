@@ -117,6 +117,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - At night the windows show darkened versions of the views.
 
 **Machine corner** (optional, see Watch out): each machine acts out its real state, read every 30 s.
+- Without the probe: the machines added to Herdr (`machines()`, ssh) take the three sprites in order, named after them. `ready` → active while any terminal runs there, else idle; `loading` → unknown; `unavailable` → offline. The tablet reads "n terminal"; the card says connected or not and counts agents and shells. With the probe, a Herdr machine of the same name adds those two lines to its card.
+- Plain shells on a Herdr machine (terminals there that are not agents): up to three small operators on stools at the machine's foot, typing on a laptop (`+n` for more); a click peeks at the terminal. Agents there sit at desks.
 - GPU machines: idle / active / high load (GPU ≥ 80 % or VRAM ≥ 90 %) / warning (VRAM ≥ 97 %) / offline (greyed) / unknown (half-faded, "bilinmiyor").
 - TAMGA: backup running / OK / failed / unknown.
 - The caption tablet shows the reading in the state colour, with one pip per loaded model.
@@ -211,7 +213,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Double-clicking the dino sends it to the toddler (lick → cry → her mother carries her out) or, without her, to its nest.
 - `☀️ gündüz` shows unlit torches and no torch light; `🌙 gece` lights them, with pools on the wall.
 - The light changes with the hour (try 07:00, 12:00, 18:00, 22:00). The windows show one continuous landscape, and labels stay readable at night.
-- Without a probe script there is no machine corner, and no errors appear in `herdr-app status`.
+- Without a probe script the corner shows the machines added to Herdr (none added: no corner), and no errors appear in `herdr-app status`.
 - Resizing the strip (`layout.resize office`) to 200 and 480 px keeps everyone on the floor and every label inside the strip.
 - Idle people play rock-paper-scissors at the jar; the loser gets a sitter up from the couch (no overlap), two wins end the game.
 - `🍖 şölen` brings every agent and the rest of the cast to the grill; they eat it to the bone and leave.

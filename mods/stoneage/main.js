@@ -8,7 +8,7 @@
 // Hover anyone to see what they're working on; click them to go to their terminal.
 import * as M from "./motion.js";
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
-import { agents, terminals, spaces, panes, shared, setShared, openOverlay, run, setAgentOrder, exec, checking, home } from "herdr";
+import { agents, terminals, spaces, panes, shared, setShared, openOverlay, run, setAgentOrder, exec, checking, home, machines as herdrMachines } from "herdr";
 import * as A from "./art.js";
 import * as D from "./decor.js";
 import { Floor, reached } from "./nav.js";
@@ -180,7 +180,8 @@ export default class Office extends View {
     this.cat = { goal: "sit", desk: null, since: Date.now() };
     this.now = new Date();
     this.incident = loadNumber("office.incident") ?? Date.now();
-    this.machinesOn = loadNumber("office.machines") === 1; // the machine corner, once a probe has answered here
+    this.probeOn = loadNumber("office.machines") === 1; // the lab probe has answered here once (its machines stand in the corner)
+    this.machinesOn = this.probeOn; // the corner is drawn: the probe's machines, else the machines added to Herdr
     saveNumber("office.incident", this.incident);
     cx.timer.every(30000, (cx) => { this.now = new Date(); cx.notify(); });
     this.pulse = null;
@@ -192,7 +193,7 @@ export default class Office extends View {
             const v = JSON.parse(r.stdout.trim());
             this.pulse = v && typeof v === "object" ? v : null;
           } catch { this.pulse = null; }
-          if (this.pulse && !this.machinesOn) { this.machinesOn = true; saveNumber("office.machines", 1); }
+          if (this.pulse && !this.probeOn) { this.probeOn = true; saveNumber("office.machines", 1); }
           // the machine cards' last 30 minutes (machinecard.js), kept across reloads
           if (this.pulseHist === undefined) { try { this.pulseHist = JSON.parse(localStorage.getItem("office.pulseHist") ?? "null"); } catch { this.pulseHist = null; } }
           this.pulseHist = addSample(this.pulseHist && typeof this.pulseHist === "object" ? this.pulseHist : {}, this.pulse, Date.now());
@@ -586,7 +587,7 @@ export default class Office extends View {
     if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, DEPTH.plantS * S);
     prop("umbrellas", A.w("umbrellas"), DEPTH.umbrellas * S);
     if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), DEPTH.hearth * S);
-    if (this.machinesOn) for (const m of MACHINES) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), DEPTH.machine * S);
+    if (this.machinesOn) for (const m of this.mkeys ?? []) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), DEPTH.machine * S);
     for (const a of here) {
       const n = Math.min(3, descendants(all, a.address).length);
       if (!n || this.desk[a.address] == null) continue;
@@ -622,7 +623,7 @@ export default class Office extends View {
     const plan = planZones({ W, S, cols, machinesOn: this.machinesOn, unit: D2.unit, door: A.w("door"),
       hearth: A.SIZE["hearth"] ? A.w("hearth") : 0, plantPot: A.w("fig") * 0.45, couch: A.w("couch-lavender"),
       social: A.w("couch-lavender") + A.w("counter") + A.w("cooler") + A.w("cattree") + (A.SIZE["t-dinonest"] ? A.w("t-dinonest") : 0) + 40 * S,
-      machineWidths: MACHINES.map(widest), tabletW: 70, labelW: 62 });
+      machineWidths: (this.mkeys ?? []).map(widest), tabletW: 70, labelW: 62 });
     const { xA, xS, xM, colW, perPage, pages, compact } = plan;
     const unitW = D2.unit * S;
     const page = Math.max(0, Math.min(pages - 1, this.deskPage ?? 0));
@@ -692,7 +693,7 @@ export default class Office extends View {
     let mx = xM + plan.margin;
     // each machine centred in its slot (slot >= its caption tablet, so captions never touch)
     const mSlot = {};
-    if (this.machinesOn && !plan.machinesCompact) MACHINES.forEach((m) => {
+    if (this.machinesOn && !plan.machinesCompact) this.mkeys.forEach((m) => {
       const sw = Math.max(widest(m) * mScale, plan.labelW);
       // (rear lane, like the back desks: lane 3 stays a corridor)
       place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), backY); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
@@ -1980,6 +1981,12 @@ export default class Office extends View {
     let here = [...list, ...visitors];
     const all = terminals();
     setAgentOrder(list.map((a) => a.address));
+    // The machine corner: the lab probe's machines (PULSE), else the machines added to Herdr over ssh (up to three).
+    this.hosts = this.herdrHosts(list, all);
+    this.mslots = this.machineSlots(this.hosts);
+    this.mkeys = this.mslots.map((sl) => sl.key);
+    this.machinesOn = this.mkeys.length > 0;
+    this.mstate = this.machineStates();
 
     // Zoom follows the strip: drag the line under the office down and the scene grows. Whole steps only
     // (S = 1, 2 or 4 screen px per sprite px): sprite files are 4 px per sprite px, so on a 2x display S=1 is exactly
@@ -1993,7 +2000,7 @@ export default class Office extends View {
     // Geometry and the collision grid only change with the strip's size, the desk count / page, the machine corner,
     // the portrait's place and the interns at each desk: rebuilt when one of those changes, reused otherwise (they
     // were ~25 % of a render). The grid's per-frame A* budget is reset every render.
-    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.machinesOn, this.deskPage ?? 0, this.portraitAt ?? "-",
+    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.mkeys.join("+"), this.deskPage ?? 0, this.portraitAt ?? "-",
       (this.windowRects ?? []).map((r) => r.x).join(",")].join("|");
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
@@ -2361,8 +2368,8 @@ export default class Office extends View {
     ];
     this.compactBoard = null;
     if (S < 2) {
-      const tm = this.machinesOn && g.machinesCompact ? readPulse(this.pulse) : null;
-      const dots = tm ? MACHINES.map((m) => [U.LEVEL[tm[m].level] ?? U.LEVEL.unknown, m.slice(2).toUpperCase()]) : [];
+      const tm = this.machinesOn && g.machinesCompact ? this.mstate : null;
+      const dots = tm ? this.mslots.map((sl) => [U.LEVEL[tm[sl.key]?.level] ?? U.LEVEL.unknown, sl.label]) : [];
       // right-aligned inside the scene's own width (not the window's edge)
       this.compactBoard = div().absolute().left(0).top(28).w(W - 6).flex().justify_end()
         .child(D.whiteboard(null, 0, true, [...boardRows, ...dots]));
@@ -2382,10 +2389,12 @@ export default class Office extends View {
   // The machine corner: TULPAR's raptor runs its wheel while the GPU works, TENGRI's kiln roars,
   // TAMGA's owl carves during the nightly backup. Offline machines go grey.
   machines(g) {
-    const p = this.pulse;
     const S = g.S;
-    const tm = readPulse(p);
+    const tm = this.mstate;
+    const slot = (m) => this.mslots.find((sl) => sl.key === m);
     const info = (m, st) => {
+      const h = slot(m)?.host;
+      if (!this.probeOn && h) return h.state === "ready" ? TX.host.info(h.agents, h.shells.length) : h.state === "loading" ? TX.host.connecting : TX.host.unavailable;
       if (st.level === "unknown") return TX.unknown;
       if (st.level === "offline") return TX.offline;
       if (m === "m-tamga") return TX.backup[st.level] ?? TX.unknown;
@@ -2400,8 +2409,8 @@ export default class Office extends View {
       const t = tm[m]?.level === "offline" ? null : tm[m]?.temp ?? null;
       if (this.heat[m]?.temp !== t || this.heat[m]?.heat === "cooling") this.heat[m] = heatState(this.heat[m], t, Date.now());
     }
-    const state = Object.fromEntries(MACHINES.map((m) => {
-      const st = tm[m];
+    const state = Object.fromEntries(this.mkeys.map((m) => {
+      const st = tm[m] ?? { level: "unknown" };
       const known = !["unknown", "offline"].includes(st.level);
       return [m, { ...st, up: st.level !== "offline", known, busy: ["active", "high", "warning", "running", "failed"].includes(st.level), info: info(m, st) }];
     }));
@@ -2409,12 +2418,12 @@ export default class Office extends View {
     // compact corner on a short wall: the status board carries the machines' dots (room())
     if (g.machinesCompact && this.machinesOn && S < 2) return [];
     // compact corner on a tall wall: the three tablets stacked UP the wall from its foot (never onto the floor)
-    if (g.machinesCompact && this.machinesOn) return MACHINES.map((m, k) => {
+    if (g.machinesCompact && this.machinesOn) return this.mkeys.map((m, k) => {
       const st = state[m];
-      return { ui: true, y: 0, el: div().absolute().left(g.tabletsX).w(70).flex().justify_end().top(g.wallBottom - 4 * S - (MACHINES.length - k) * 22)
-        .child(U.tablet(m.slice(2).toUpperCase(), "", st.level, st.known ? st.models ?? 0 : 0)) };
+      return { ui: true, y: 0, el: div().absolute().left(g.tabletsX).w(70).flex().justify_end().top(g.wallBottom - 4 * S - (this.mkeys.length - k) * 22)
+        .child(U.tablet(slot(m).label, "", st.level, st.known ? st.models ?? 0 : 0)) };
     });
-    return MACHINES.flatMap((m) => {
+    return this.mkeys.flatMap((m) => {
       const x = g.at[m], f = g.base[m];
       if (x == null) return [];
       const st = state[m];
@@ -2422,7 +2431,7 @@ export default class Office extends View {
       if (m === "m-tulpar") name = this.tulparMood(st, name);
       if (m === "m-tamga") name = this.tamgaMood(st, name);
       if (m === "m-tengri") name = this.tengriMood(st, name);
-      const label = m.slice(2).toUpperCase();
+      const label = slot(m).label;
       const k = g.mScale ?? 1, mw = A.w(name) * k, mh = A.h(name) * k;
       const back = f < g.floorY - 4 * S; // back-row machines: label above, so the front one never hides it
       return [
@@ -2436,8 +2445,65 @@ export default class Office extends View {
         // a stone tablet above it (name / reading in its state colour), drawn in the label layer above the light
         { ui: true, y: f + 0.01, el: div().absolute().left(Math.round(g.mSlot[m]?.x ?? x)).top(back ? f - mh - 15 * S : f + 1 * S).w(Math.round(g.mSlot[m]?.w ?? mw)).flex().justify_center()
           .child(U.tablet(label, S >= 2 && (g.mSlot[m]?.w ?? 0) >= 86 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0, st.known && st.gpu != null ? st.gpu / 100 : null)) },
+        ...this.hostShells(slot(m), x, f, S),
       ];
     });
+  }
+
+  // Machines added to Herdr (ssh, `hc machine add`): connection state, and what runs there: agents (they sit at
+  // desks like everyone else) and plain shells (operators at the machine's foot, hostShells).
+  herdrHosts(list, all) {
+    let ms = [];
+    try { ms = herdrMachines() ?? []; } catch { ms = []; }
+    const agentAt = new Set(list.map((a) => a.address));
+    return ms.filter((m) => m?.name).map((m) => {
+      const there = all.filter((t) => typeof t.address === "string" && t.address.startsWith(`${m.name}/`) && t.state === "live");
+      const shells = there.filter((t) => !agentAt.has(t.address));
+      return { name: m.name, state: m.layout, agents: there.length - shells.length, shells };
+    });
+  }
+
+  // Which machines stand in the corner, each on one of the three machine sprites: with the lab probe its three
+  // (TULPAR, TENGRI, TAMGA; a Herdr machine of the same name adds its connection to the card), else the first
+  // three Herdr machines in order (named after them). None of either: no corner.
+  machineSlots(hosts) {
+    if (this.probeOn) return MACHINES.map((key) => {
+      const label = key.slice(2).toUpperCase();
+      return { key, label, host: hosts.find((h) => h.name.toLowerCase() === label.toLowerCase()) ?? null };
+    });
+    return hosts.slice(0, MACHINES.length).map((host, i) => ({ key: MACHINES[i], label: host.name.toUpperCase(), host }));
+  }
+
+  // Each corner machine's state in telemetry.js's terms: the probe's reading, or for a Herdr machine its
+  // connection (ready → active while anything runs there, else idle; loading → unknown; unavailable → offline).
+  machineStates() {
+    if (this.probeOn) return readPulse(this.pulse);
+    return Object.fromEntries(this.mslots.map(({ key, host }) => {
+      const busy = host.agents + host.shells.length > 0;
+      const level = host.state === "ready" ? (busy ? "active" : "idle") : host.state === "loading" ? "unknown" : "offline";
+      return [key, { level, gpu: null, models: null, temp: null, vram: null }];
+    }));
+  }
+
+  // Plain shells open on a Herdr machine: little operators on stools at the machine's foot, typing on a laptop
+  // (up to three, then "+n"). A click peeks at that terminal.
+  hostShells(slot, x, f, S) {
+    const sh = slot?.host?.state === "ready" ? slot.host.shells : [];
+    if (!sh.length) return [];
+    const shown = sh.slice(0, 3), seat = (INTERN_H - 9) * S, step = 12 * S, x0 = Math.round(x - 10 * S);
+    const els = shown.map((t, i) => {
+      const name = A.internOf(t.address), top = seat - A.h(name);
+      return { y: f + 0.005 + i * 0.001, el: div().id(`shell-${t.address}`).absolute().left(x0 + i * step).top(Math.round(f - INTERN_H * S))
+        .w(INTERN_W * S).h(INTERN_H * S).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address }))
+        .children([
+          A.still("t-stool", (INTERN_W * S - A.w("t-stool")) / 2, INTERN_H * S),
+          A.still(name, (INTERN_W * S - A.w(name)) / 2, seat).map((e) => M.loop(e, "top", { from: top, to: top - 1.5, period: 280 + i * 40 })),
+          A.still("t-laptop", INTERN_W * S - A.w("t-laptop") + 2 * S, seat + S),
+        ]) };
+    });
+    if (sh.length > shown.length) els.push({ ui: true, y: f + 0.01, el: div().absolute().left(x0 + 3 * step).top(Math.round(f - 14 * S))
+      .px(4).rounded(6).bg("#5b4a5e99").text_size(10).text_color("#fffaf0").child(`+${sh.length - shown.length}`) });
+    return els;
   }
 
   // The machine card: a stone tablet over the machine with what the probe knows (machinecard.js) and its last 30
@@ -2446,7 +2512,15 @@ export default class Office extends View {
     const S = g.S, W = this.size?.width ?? 800, now = Date.now();
     if (now - (this.cardAt ?? 0) > 120000) { this.card = null; return div(); }
     this.wakeAt("card", (this.cardAt ?? now) + 120050, this.cxNow);
-    const c = cardModel(this.pulse, m, this.pulseHist ?? {}, now, TX.card);
+    const sl = this.mslots.find((s1) => s1.key === m);
+    const c = this.probeOn ? cardModel(this.pulse, m, this.pulseHist ?? {}, now, TX.card)
+      : { title: sl?.label ?? m, level: this.mstate?.[m]?.level ?? "unknown", lines: [], graphs: [] };
+    // a machine added to Herdr: connected or not, and how many agents / plain shells run there
+    const h = sl?.host;
+    if (h) {
+      c.lines.push([TX.host.label, h.state === "ready" ? TX.host.connected : h.state === "loading" ? TX.host.connecting : TX.host.unavailable]);
+      if (h.state === "ready") c.lines.push([TX.host.terms, TX.host.count(h.agents, h.shells.length)]);
+    }
     // TAMGA: the latest morning check (Orca, 08:00) under its own lines
     if (m === "m-tamga" && this.morning) {
       const mr = this.morning, d = mr.at ? new Date(mr.at) : null;
@@ -2473,7 +2547,7 @@ export default class Office extends View {
       .children(c.lines.map(([k, v]) => div().flex().gap(4)
         .child(div().w(64).flex_shrink_0().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(k))
         .child(div().flex_1().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(v))))
-      .when(empty, (el) => el.child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(TX.card.collecting)))
+      .when(empty && this.probeOn, (el) => el.child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(TX.card.collecting)))
       .when(!empty, (el) => el.children(c.graphs.map(graph)));
     // above the machine (back row: above its name tablet too); inside the strip left and right, not above its top
     const estH = 34 + c.lines.length * 13 + c.graphs.length * 30;
@@ -2571,7 +2645,7 @@ export default class Office extends View {
     }
     const kx = g.at["m-tengri"];
     if (kx != null) {
-      const st = readPulse(this.pulse)["m-tengri"].level;
+      const st = this.mstate?.["m-tengri"]?.level ?? "unknown";
       const k = { offline: 0, unknown: 0.5, idle: 0.7, active: 1.1, high: 1.6, warning: 1.8 }[st] ?? 0.7;
       const ks = g.mScale ?? 1, w = A.w("m-tengri-idle") * ks, h = A.h("m-tengri-idle") * ks;
       if (k > 0) out.push({ x: kx + w * 0.42, y: g.base["m-tengri"] - h * 0.22, floor: g.base["m-tengri"] + 3 * S, r: 18 * S, k });
