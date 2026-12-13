@@ -17,7 +17,7 @@
 // so pointer events reach what is below. The operational UI (labels, tablets, buttons) is drawn after all light.
 import * as M from "./motion.js";
 import { div, PathBuilder, Background } from "gpui-kit";
-import { COLOR, LIGHT_CFG, q } from "./ui.js";
+import { COLOR, LIGHT_CFG, GRADE, q } from "./ui.js";
 import { image } from "gpui-kit";
 
 import { dayLight, alpha } from "./daylight.js";
@@ -45,9 +45,17 @@ export function lightLayer(L, ctx) {
   // ambient occlusion: the wall darkens where it meets the floor, the floor just below the ledge too
   els.push(div().absolute().left(0).top(wallBottom - 10 * S).w(W).h(10 * S).child(shade(180, COLOR.shadow, 0, 0.22)));
   els.push(div().absolute().left(0).top(wallBottom).w(W).h(8 * S).child(shade(180, COLOR.shadow, 0.28, 0)));
+  // the wall's haze: high up, the back wall fades towards a pale (by night: dark) dusty air — depth
+  if (LIGHT_CFG.wallHaze > 0) els.push(div().absolute().left(0).top(0).w(W).h(Math.round(wallBottom * 0.75))
+    .child(shade(180, L.dark ? "#1a1830" : "#e8dcc6", LIGHT_CFG.wallHaze, 0)));
+  // the cave is always a little dim: its fires and torches (drawn after) stand out against it
+  if (LIGHT_CFG.caveAmbient > 0) els.push(div().absolute().left(0).top(0).w(W).h(H).bg("#1a1008").opacity(LIGHT_CFG.caveAmbient));
   // the room's veil for dawn, dusk and night (light sources are drawn after it, so they cut through)
   const veilA = L.veilA * (LIGHT_CFG.ambientIntensity / 0.46);
   if (veilA > 0.01) els.push(div().absolute().left(0).top(0).w(W).h(H).bg(L.veil).opacity(veilA));
+  // colour grade for the part of the day (warm rose mornings, amber sunsets, blue-violet nights)
+  const gr = GRADE[ctx.part];
+  if (gr && LIGHT_CFG.gradeIntensity > 0) els.push(div().absolute().left(0).top(0).w(W).h(H).bg(gr[0]).opacity(gr[1] * LIGHT_CFG.gradeIntensity));
   // night: the views outside stay visible — the moonlit sky and land are drawn again over the room's darkness
   if (L.sky.stars) for (const r of ctx.windows)
     if (r.k != null) els.push(image(`mods/stoneage/assets/w-window-${r.k}-nv.png`).absolute().left(r.x).top(r.y).w(r.w).h(r.h).opacity(0.85));
@@ -55,19 +63,25 @@ export function lightLayer(L, ctx) {
   ctx.torches.forEach((t, i) => {
     const k = L.torch * LIGHT_CFG.torchIntensity;
     const g = div().absolute().left(0).top(0).w(W).h(H).children([
-      ...pool(t.x, t.y, 34 * S, COLOR.torch, 0.16 * k),
-      ...floorPool(t.x, wallBottom + 10 * S, 80 * S * LIGHT_CFG.lightRadiusFactor, 14 * S, COLOR.torch, 0.1 * k),
-      ...pool(t.x, t.y, 6 * S, COLOR.torchCore, 0.45),
+      ...pool(t.x, t.y, 34 * S, COLOR.torch, 0.16 * k * LIGHT_CFG.firePoolBoost),
+      ...floorPool(t.x, wallBottom + 10 * S, 80 * S * LIGHT_CFG.lightRadiusFactor, 14 * S, COLOR.torch, 0.1 * k * LIGHT_CFG.firePoolBoost),
+      ...(t.noCore ? [] : pool(t.x, t.y, 6 * S, COLOR.torchCore, 0.45)),
     ]);
     els.push(flicker(g, Math.round(t.x), motion));
   });
   // fire: grill embers, the kiln's mouth (stronger when it works hard)
   for (const f of ctx.fires) {
     const g = div().absolute().left(0).top(0).w(W).h(H).children([
-      ...pool(f.x, f.y, f.r, COLOR.fire, 0.2 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity),
-      ...floorPool(f.x, f.floor, f.r * 2.4 * LIGHT_CFG.lightRadiusFactor, 12 * S, COLOR.fire, 0.09 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity),
+      ...pool(f.x, f.y, f.r, COLOR.fire, 0.2 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity * LIGHT_CFG.firePoolBoost),
+      ...floorPool(f.x, f.floor, f.r * 2.4 * LIGHT_CFG.lightRadiusFactor, 12 * S, COLOR.fire, 0.09 * f.k * (0.6 + L.torch * 0.6) * LIGHT_CFG.torchIntensity * LIGHT_CFG.firePoolBoost),
     ]);
     els.push(flicker(g, Math.round(f.x) + 3, motion));
+  }
+  // glowing mushrooms: a soft teal light, strong in the dark, barely there by day (pulsing gently)
+  for (const m of ctx.glows ?? []) {
+    const a = L.dark ? 0.32 : 0.08 + L.veilA * 0.3;
+    const gl = div().absolute().left(0).top(0).w(W).h(H).children([...pool(m.x, m.y, 18 * S, "#5ff0e0", a), ...pool(m.x, m.y, 7 * S, "#c8fff6", a * 0.8)]);
+    els.push(flicker(gl, Math.round(m.x) + 7, motion));
   }
   // after dark: busy screens glow in their state colour (a soft disc centred on the slate, no box — anything solid
   // would sit on whoever walks past), and the floor lamp if there is one

@@ -20,6 +20,7 @@ PROPS = {
     "counter-raw": ("grill-raw.gif", "w", 52),
     "counter-charred": ("grill-charred.gif", "w", 52),
     "counter-fire": ("grill-fire.gif", "w", 52),
+    "counter-fx": ("grillfire.gif", "w", 36),     # the blaze over the charred grill when it catches fire (own art, 12 frames)
     "floorlamp": ("torch.gif", "h", 45),
     "rug": ("pelt.png", "w", 60),
     "cattree": ("nest.png", "h", 58),
@@ -39,6 +40,11 @@ PROPS = {
     "t-keyboard": ("keyboard.png", "w", 16),
     "door-open": ("door-open.png", "h", 59),
     "w-tv": ("walltv.png", "w", 42),
+    "fg-top-l": ("fg-top-l.png", "h", 64),                  # V6 foreground frame: roots hanging into the top-left corner
+    "fg-top-r": ("fg-top-r.png", "h", 64),                  # …and the top-right corner
+    "fg-corner-l": ("fg-corner-l.png", "h", 56),            # fern and boulder silhouette, bottom-left corner
+    "fg-corner-r": ("fg-corner-r.png", "h", 56),            # …mirrored, bottom-right corner
+    "t-glowshrooms": ("glowshrooms.png", "h", 22),          # glowing cave mushrooms at the wall's foot
     "w-alarmbird": ("alarmbird-calm.png", "h", 46),        # caged red dino-bird: dozing (no alarm)
     "w-alarmbird-alarm": ("alarmbird-alarm.png", "h", 46),  # …screaming in its cage (alarm)
     "t-tortoise": ("tortoise.png", "h", 17),
@@ -89,7 +95,8 @@ PROPS = {
     "t-clutter-books": ("clutter-books.png", "w", 15),
     "t-clutter-star": ("clutter-star.png", "w", 15),
     "hearth": ("hearth.gif", "w", 42),
-    "w-torch-off": ("walltorch-off.png", "w", 8),  # unlit by day: same width as the lit torch, so the same scale
+    "w-torch-off": ("walltorch-off.png", "w", 8),
+    "w-torch-fx": ("torchflame.gif", "h", 16),   # the lit torch's flame (own art, 12 frames), drawn over w-torch-off above the light  # unlit by day: same width as the lit torch, so the same scale
     "m-tulpar-busy": ("m-tulpar-busy.gif", "h", 60),
     "m-tulpar-idle": ("m-tulpar-idle.gif", "h", 60),
     "m-tulpar-max": ("m-tulpar-max.gif", "h", 60),
@@ -174,9 +181,10 @@ def pet(name, src, px, mirror):
 
 def main():
     sizes = json.load(open(os.path.join(HERE, "sizes.json")))
-    # ONLY=name,name builds just those props (and no animals): a quick rebuild after changing one piece of art
+    # ONLY=name,name builds just those props or animals: a quick rebuild after changing one piece of art
     only = set(filter(None, os.environ.get("ONLY", "").split(",")))
-    for name, (src, px) in (PET.items() if not only else []):
+    for name, (src, px) in PET.items():
+        if only and name not in only: continue
         if os.path.exists(os.path.join(HERE, src)):
             for m in (False, True):
                 sizes["ANIM"][name + ("-l" if m else "")] = pet(name, src, px, m)

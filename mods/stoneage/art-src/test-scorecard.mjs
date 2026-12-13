@@ -1,0 +1,30 @@
+// node art-src/test-scorecard.mjs — the daily scorecard (scorecard.js)
+import { isLocal, today, observe, scoreView, hm } from "../scorecard.js";
+let fails = 0;
+const ok = (c, msg) => { if (!c) { fails++; console.log("FAIL", msg); } };
+const A = (address, status, app, tab = "1") => ({ address, status, app, program: { key: app }, space_name: app, tab_name: tab });
+ok(isLocal("opencode") && isLocal("ollama run") && !isLocal("claude") && !isLocal("codex") && !isLocal(""), "local vs cloud");
+const D1 = "Sat Dec 13 2026", D2 = "Sun Dec 14 2026";
+let c = null, prev = {};
+const look = (list, dt, day = D1) => { c = observe(c, list, prev, dt, day); prev = Object.fromEntries(list.map((a) => [a.address, a.status])); };
+look([A("p1", "working", "claude"), A("p2", "idle", "opencode")], 0);
+look([A("p1", "working", "claude"), A("p2", "working", "opencode")], 30000);
+look([A("p1", "done", "claude"), A("p2", "working", "opencode")], 30000);
+look([A("p1", "done", "claude"), A("p2", "blocked", "opencode")], 3600000); // a long gap: one minute at most
+look([A("p1", "working", "claude"), A("p2", "done", "opencode")], 30000);
+let v = scoreView(c, D1);
+const cl = v.rows.find((r) => r.name === "claude · 1"), oc = v.rows.find((r) => r.name === "opencode · 1");
+ok(cl.done === 1 && oc.done === 1 && v.done === 2, `done counts ${cl?.done} ${oc?.done}`);
+ok(cl.workMs === 60000 && oc.workMs === 60000, `work time ${cl.workMs} ${oc.workMs}`);
+ok(oc.waits === 1 && cl.waits === 0, "waits");
+ok(v.localShare === 50, `local share ${v.localShare}`);
+ok(c.rows["claude · 1"].local === false && c.rows["opencode · 1"].local === true, "rows tagged");
+look([A("p1", "working", "claude")], 30000, D2);
+v = scoreView(c, D2);
+ok(v.yesterday.done === 2 && v.yesterday.local === 1, "midnight: yesterday kept");
+ok(v.done === 0 && v.rows.length === 0, "a new day starts empty (30 s of work is below the 1-min row threshold)");
+ok(scoreView(null, D1).rows.length === 0 && scoreView(null, D1).localShare === null, "no record");
+ok(observe(null, [A("p9", "done", "codex")], {}, 0, D1).rows["codex · 1"] === undefined, "first look: no news");
+ok(hm(59 * 60000) === "59 dk" && hm(125 * 60000) === "2 sa 5 dk", "hours and minutes");
+console.log(fails ? `${fails} failures` : "scorecard ok");
+process.exit(fails ? 1 : 0);

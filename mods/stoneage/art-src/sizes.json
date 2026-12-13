@@ -515,6 +515,34 @@
   "w-alarmbird-alarm": [
    31,
    46
+  ],
+  "fg-top-l": [
+   80,
+   64
+  ],
+  "fg-top-r": [
+   79,
+   64
+  ],
+  "fg-corner-l": [
+   60,
+   56
+  ],
+  "fg-corner-r": [
+   60,
+   56
+  ],
+  "t-glowshrooms": [
+   22,
+   22
+  ],
+  "w-torch-fx": [
+   9,
+   16
+  ],
+  "counter-fx": [
+   36,
+   37
   ]
  },
  "ANIM": {
@@ -879,37 +907,37 @@
    -20
   ],
   "mammoth-walk": [
-   27,
    28,
-   -13,
+   28,
+   -14,
    -28
   ],
   "mammoth-walk-l": [
-   27,
    28,
-   -13,
+   28,
+   -14,
    -28
   ],
   "mammoth-sit": [
-   29,
+   28,
    30,
    -14,
    -30
   ],
   "mammoth-sit-l": [
-   29,
+   28,
    30,
    -14,
    -30
   ],
   "mammoth-sleep": [
-   25,
+   24,
    20,
    -12,
    -20
   ],
   "mammoth-sleep-l": [
-   25,
+   24,
    20,
    -12,
    -20
@@ -1035,27 +1063,27 @@
    -44
   ],
   "mammoth-drink": [
+   27,
    28,
-   28,
-   -14,
+   -13,
    -28
   ],
   "mammoth-drink-l": [
+   27,
    28,
-   28,
-   -14,
+   -13,
    -28
   ],
   "mammoth-spray": [
-   31,
+   33,
    30,
-   -15,
+   -16,
    -30
   ],
   "mammoth-spray-l": [
-   31,
+   33,
    30,
-   -15,
+   -16,
    -30
   ],
   "ptero-away": [
@@ -1287,27 +1315,27 @@
    -32
   ],
   "mammoth-walkup": [
-   17,
+   18,
    28,
-   -8,
+   -9,
    -28
   ],
   "mammoth-walkup-l": [
-   17,
+   18,
    28,
-   -8,
+   -9,
    -28
   ],
   "mammoth-walkdown": [
-   21,
+   23,
    28,
-   -10,
+   -11,
    -28
   ],
   "mammoth-walkdown-l": [
-   21,
+   23,
    28,
-   -10,
+   -11,
    -28
   ],
   "baby-walkup": [
@@ -1401,6 +1429,7 @@
   "counter-bones",
   "counter-charred",
   "counter-fire",
+  "counter-fx",
   "counter-half",
   "counter-little",
   "counter-raw",
@@ -1420,6 +1449,7 @@
   "m-tulpar-max",
   "smoke-signal-fast",
   "smoke-signal-slow",
-  "w-torch"
+  "w-torch",
+  "w-torch-fx"
  ]
 }

@@ -121,6 +121,16 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - TAMGA: backup running / OK / failed / unknown.
 - The caption tablet shows the reading in the state colour, with one pip per loaded model.
 - Unknown values are never shown as 0.
+- Heat (`telemetry.js` `heatState`, from the hotter of `gpuTemp`/`cpuTemp`): heat waves from 70 °C, a fever from 85 °C, cool-down puffs for 90 s after a drop of 8 °C or more. Drawn above the light layer so they show at night.
+- Click a machine for its card (`machinecard.js`, closes after 2 min): loaded models with their memory, memory, temperatures, last backup, and bar graphs of the last 30 minutes (kept in `localStorage` `office.pulseHist`). TAMGA's card also shows the latest morning check.
+- Lab events (`labevents.js`) drop into `#ofis` as green or red notices: a machine down (after two missed probes) or back (with how long it was gone), fever / cooled down, backup warning / OK again, new bot pull requests. The first probe after a start says nothing.
+
+**Agents and Orca:**
+- When an agent turns blocked, a macOS notification names it (`osascript`, at most once a minute per agent). 🔔 / 🔕 switches it (shared `stoneage.notify`).
+- While anyone waits, a "bekliyor" button in the top bar shows how many and jumps to the first one's pane (`pane.focus`); clicking a blocked coworker does the same.
+- The tally stone opens today's scorecard (`scorecard.js`): per agent, time working, waiting and idle, and tasks finished. Kept in `localStorage` `office.scorecard`, saved at most every 30 s.
+- The Orca button lists the latest Orca jobs, newest first (`orcacard.js`): state, the task's title from its brief and the worker's last words.
+- Morning check (`morning.js`): every 10 min the office reads the latest run of an Orca automation whose name matches /sabah kontrol/ and shows its time, summary lines or error on TAMGA's card; a new run posts a notice in `#ofis`. An `Error:` line in the output counts as failed, even when Orca says "completed".
 
 **Seasons:** decorations for New Year, Halloween and Valentine's.
 
@@ -137,7 +147,8 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `motion.js`: the animation policy (`loop`, `frames`, reduced motion).
   - `rps.js`: rock-paper-scissors rules. `feast.js`: the feast button (guests, ring, phases). `irclog.js`: the `#ofis` log with sequence numbers (unread = newer than the last line read).
   - `ui.js`: design tokens; wood plank, stone tablet, parchment bubble, leather button; contact shadow.
-  - `telemetry.js`: probe JSON → per-machine state.
+  - `telemetry.js`: probe JSON → per-machine state, and the heat state.
+  - `machinecard.js`, `labevents.js`, `orcacard.js`, `scorecard.js`, `morning.js`: pure helpers for the machine cards, lab notices, the Orca list, the daily scorecard and the morning check.
   - `strings.js`: UI text (tr; en kept beside it).
   - `talk.js`: `#ofis` cast and lines.
   - `pokes.js`: click scenes.
@@ -161,16 +172,18 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
   - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs (used when `MIRROR_MIDDLE` is on); `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
-- **Tests and QA** (`art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|daypart|motion|rps|feast|irclog>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
+- **Tests and QA** (`art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|daypart|motion|rps|feast|irclog|heat|card|labevents|orcacard|scorecard|morning>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
 
 ## Watch out
 
 - **Programs it runs:**
   - Machine corner: every 30 s `exec("sh", ["<home>/SAKRU-AI-LAB/scripts/lab-pulse.sh"])`. That is the author's own lab script. Without it (or until it has once answered valid JSON) the corner is not drawn at all, and the social area takes its room. The choice is remembered in `localStorage` `office.machines`.
   - To use the corner, point `PULSE` in `main.js` at your own script that prints one JSON line:
-    `{"tulpar":{"up":true,"gpu":<0-100|-1>,"mem":<MiB|-1>,"memTotal":<MiB|-1>,"models":<n|-1>},"tengri":{…same…},"llama":<n>,"botPRs":<n>,"tamga":{"up":true,"backup":<bool>,"backups":"ok|warn|unknown"}}`.
+    `{"tulpar":{"up":true,"gpu":<0-100|-1>,"mem":<MiB|-1>,"memTotal":<MiB|-1>,"models":<n|-1>,"gpuTemp":<°C|-1>,"cpuTemp":<°C|-1>,"modelNames":[…],"modelMem":[<MiB>…],"lastBackup":"<time>"},"tengri":{…same…},"llama":<n>,"botPRs":<n>,"tamga":{"up":true,"backup":<bool>,"backups":"ok|warn|unknown"}}`.
     Missing records and `-1` values show as unknown, never as 0.
   - Orca visitors: every 30 s `exec("/usr/local/bin/orca", ["orchestration","worker-list","--environment","local","--json"])`, read-only. If Orca is absent, nothing happens.
+  - Orca list (on click): `orchestration brief --dispatch <id>` and `orchestration worker-read --dispatch <id>`; morning check every 10 min: `automations list` and `automations runs --id <id> --limit 1`. All read-only, all in `cx.spawn` (a click's `cx` is no longer valid after an await).
+  - Approval alarm: `osascript -e 'display notification …'`.
 - **Network:** none by default. `WEATHER = true` in `main.js` sends your IP to ipapi.co and asks Open-Meteo for the weather.
 - **Rendering rules:**
   - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.

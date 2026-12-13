@@ -96,7 +96,12 @@ export { MOTION } from "./motion.js"; // (the policy lives in motion.js; nothing
 //   lightRadiusFactor   size of light pools
 //   moonlightIntensity  cool light through the windows at night
 //   contactShadowOpacity  the shadow under everything standing on the floor
-export const LIGHT_CFG = { ambientIntensity: 0.38, torchIntensity: 0.85, lightRadiusFactor: 0.95, moonlightIntensity: 0.25, contactShadowOpacity: 0.35 };
+export const LIGHT_CFG = { ambientIntensity: 0.38, torchIntensity: 0.85, lightRadiusFactor: 0.95, moonlightIntensity: 0.25, contactShadowOpacity: 0.35,
+  // V6 atmosphere: the cave is always a little dim (its fires stand out against it), a colour grade by the part of
+  // the day, and a haze high on the back wall (farther = paler)
+  caveAmbient: 0.1, firePoolBoost: 1.3, gradeIntensity: 1, wallHaze: 0.14 };
+// colour grade per part of the day: [colour, alpha]
+export const GRADE = { morning: ["#ffb08a", 0.05], day: ["#fff0c8", 0.025], sunset: ["#ff8a3d", 0.075], night: ["#4a3a8a", 0.06] };
 
 // Quality modes (the ⚙ button, shared "stoneage.quality"): low = no flicker, no moonlight shafts, no outdoor life,
 // fewer droplets and light rings; balanced = default; high = more rings, wider halos.

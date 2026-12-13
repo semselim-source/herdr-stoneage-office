@@ -17,6 +17,7 @@
 // Input (all widths in logical px): { W, S, cols, machinesOn, unit, door, hearth, plantPot, couch, social,
 //   machineWidths: [widest frame per machine], tabletW }
 export const MACHINE_MIN_SCALE = 0.45;
+export const MACHINE_PREF_SCALE = 0.85; // machines a little under full size: the room goes to the desks
 export const MARGIN = 6;          // sprite px kept clear at both scene edges
 export const DESK_GAP = 6;        // sprite px between same-row desks
 
@@ -34,7 +35,7 @@ export function planZones(p) {
   // same-row desks are two columns apart (>= unit + gap); neighbours in the other row may overlap in depth, but
   // not by more than ~40 % of a desk, so rugs, stools and nameplates stay readable
   const colMin = Math.max((unitW + DESK_GAP * S) / 2, unitW * 0.62);
-  const colPref = Math.max(colMin, unitW * 1.05); // a little apart, still closer than the old wide spread
+  const colPref = Math.max(colMin, unitW * 1.25); // comfortably apart, still closer than the old wide spread
   const cols = Math.max(1, p.cols);
   const agentsFor = (n, col) => (n - 1) * col + unitW;      // first desk's left edge to last desk's right edge
 
@@ -43,7 +44,7 @@ export function planZones(p) {
   const mGap = 6 * S, labelW = p.labelW ?? 0, n = p.machineWidths.length;
   const slots = (k) => p.machineWidths.reduce((a, w) => a + Math.max(w * k, labelW), 0) + mGap * (n - 1) + 2 * margin;
   const mSum = p.machineWidths.reduce((a, b) => a + b, 0);
-  const machPref = machinesOn ? slots(1) : 0;
+  const machPref = machinesOn ? slots(MACHINE_PREF_SCALE) : 0;
   const machMin = machinesOn ? slots(MACHINE_MIN_SCALE) : 0;
   const machCompact = 0; // compact: the tablets hang on the wall at the right edge (tabletsX), no floor width
 
@@ -75,7 +76,7 @@ export function planZones(p) {
   const colW = perPage > 1 ? Math.min((xS - xA - unitW) / (perPage - 1), colPref) : 0;
   // the largest scale whose slots fit the machine zone (slots never narrower than a caption)
   let mScale = 0;
-  if (machinesOn && !machinesCompact) { let lo = MACHINE_MIN_SCALE, hi = 1; for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (slots(mid) <= mach + 0.5) lo = mid; else hi = mid; } mScale = slots(1) <= mach + 0.5 ? 1 : lo; }
+  if (machinesOn && !machinesCompact) { let lo = MACHINE_MIN_SCALE, hi = 1; for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (slots(mid) <= mach + 0.5) lo = mid; else hi = mid; } mScale = Math.min(MACHINE_PREF_SCALE, slots(1) <= mach + 0.5 ? 1 : lo); }
   const tabletsX = Math.max(0, Math.round(W - margin - (p.tabletW ?? 70)));
   return { xA, xS, xM, xEnd: W, colW, perPage, pages, compact, machinesCompact, mScale, margin, unitW, mGap, labelW, tabletsX,
     fits: Math.round(ent + soc + mach + ag) <= W,

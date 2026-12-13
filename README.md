@@ -15,12 +15,12 @@ Every agent you start walks in through the cave door and sits down at a stone de
 ## What happens in the cave
 
 - **Real status, real time:** what you see is what your agents are doing. Three finished tasks in five minutes start a feast round the grill.
-- **A grill with a life of its own:** meat cooks, gets eaten down to the bone, or burns if nobody comes. A mammoth calf runs to the water jar, fills its trunk and puts the fire out. Then a courier boy drags in a fresh leg through the door.
+- **A grill with a life of its own:** meat cooks, gets eaten down to the bone, or burns if nobody comes. The mammoth calf, in a firefighter's helmet and neckerchief, runs to the water jar, fills its trunk and puts the fire out. Then a courier boy drags in a fresh leg through the door.
 - **A full cast:** a pterodactyl in a bone cage-nest that flies laps of the room, a baby dino that naps on empty desks or in its nest, a tortoise that sweeps, and a toddler who should not be licked by the dino.
-- **Click anything alive:** each creature and coworker has five little scenes. There is also a read-only `#ofis` chat full of Turkish office banter. No model writes it and no tokens are spent: everything is pre-written, and nothing in the office ever touches a terminal.
-- **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Torches flicker on the walls, the grill glows, and sunlight slants in through the windows.
+- **Click anything alive:** each creature and coworker has five little scenes. There is also a read-only `#ofis` chat full of Turkish office banter. No model writes it and no tokens are spent: everything is pre-written, and the office never types into a terminal.
+- **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Hand-drawn torch flames flicker on the walls, the grill blazes, and sunlight slants in through the windows. A dim cave, a framed foreground of roots and ferns, a light haze and glowing mushrooms give the room depth.
 - **One world outside:** every window looks out on the same prehistoric landscape: cliffs with caves, mammoths, a lake (keep an eye on it), a smoking volcano with pterosaurs circling, a fern forest. Two tiny runners chase each other from window to window.
-- **An optional machine corner:** my own GPU servers stand in the corner as a raptor on a treadmill wheel, a kiln and a tablet archive, and act out their real load. On your machine the corner stays hidden until you point it at your own probe script (see [RECIPE.md](RECIPE.md)).
+- **An optional machine corner:** my own GPU servers stand in the corner as a raptor on a treadmill wheel, a kiln and a tablet archive, and act out their real load. When a machine runs hot it gives off heat waves, with a fever above 85 °C, and puffs as it cools down. Click a machine for its card: loaded models, memory, temperature, last backup and bar graphs of the last 30 minutes. When a machine goes down or comes back, runs a fever or misses a backup, a line drops into `#ofis`. On your machine the corner stays hidden until you point it at your own probe script (see [RECIPE.md](RECIPE.md)).
 - **Time of day, your call:** the 🕐 button follows your clock, or pins the office to morning, day, sunset or night, and the office keeps that part of the day's routines: at dawn the pterodactyl calls and flies a lap, the dino gets up and stretches and the tortoise does a morning sweep, arrivals yawn; at sunset someone goes for an evening bite; at night the dino curls up in its nest, people nap sooner and fireflies blink in the windows. A new day brings back the bird that fled and the toddler who went home. By day the torches hang unlit; at dusk they flare up. A ⚙ button picks the light quality (low, balanced, high).
 - **A cosy cave:** a log beam along the ceiling with ivy hanging from it, plank shelves of bark books, potions and candles, cave-painting banners and patterned rugs. The water jar and the stone tower stand where the windows' daylight lands.
 - **🍖 Feast on demand:** press the feast button and everyone comes to the grill: every agent leaves their desk, and every cast member without an agent walks in through the door as a guest. They eat the roast to the bone and go back. Çakıl brings the toddler along if she has gone home, puts her down by the grill and carries her out again.
@@ -29,6 +29,9 @@ Every agent you start walks in through the cave door and sits down at a stone de
 - **Double-click the mammoth calf:** if the pterodactyl is out flying, the calf fills its trunk and soaks it, and the bird flees through a window.
 - **Kind to your eyes and CPU:** a 🐢 button stills every decorative animation (animated sprites show their first frame). Rendering takes about 2–3 ms. The scene fits strips from 170 to 520 px tall and from about 240 px wide; with many agents the desks are paged (◀ masa 1/2 ▶).
 - **An alarm bird:** a little red dino-bird dozes in a bone cage beside the employee-of-the-month portrait. When an agent is blocked it wakes up screaming in its cage, and if nobody helps for five minutes it panics.
+- **Never miss an approval:** when an agent starts waiting for you, macOS shows a notification (🔔 turns it off). A "waiting" button appears in the top bar and jumps to the first waiting agent's pane; clicking a coworker with a raised hand does the same.
+- **Daily scorecard:** click the tally stone on the wall for today's work per agent: time spent working, waiting and idle, and tasks finished.
+- **Orca at the office:** if you use Orca, its workers walk in as visitors, and an Orca button lists the latest jobs: what each was asked and the last thing it said. A daily Orca automation whose name contains "sabah kontrol" (morning check) shows its latest summary on the archive's card and in `#ofis`.
 - **Solid underneath:** nobody walks through furniture or anybody else, seats are reserved before anyone sets off, and the draw order follows people as they walk past desks. The floor is laid out on five depth lanes with a clear walking corridor in the middle, and a 🐞 button shows them, with every footprint, path and anchor. Node tests cover the layout, paths, seats, depth, light, motion and the game (`mods/stoneage/art-src/test-*.mjs`).
 
 | Golden hour | Night |
@@ -52,7 +55,8 @@ It copies `layouts/stoneage.json` and the two mods (`stoneage`, `stoneage-irc`) 
 **What it runs:** nothing reaches the network by default. Two features call local programs, and only if those programs exist on your machine:
 
 - The machine corner runs a probe script every 30 s.
-- The Orca visitors run `orca orchestration worker-list` (read-only).
+- The Orca parts run read-only `orca` commands (`orchestration worker-list`, `brief`, `worker-read`, `automations list` / `runs`).
+- The approval alarm runs `osascript` to show a macOS notification (🔔 turns it off).
 
 Both are described in [RECIPE.md](RECIPE.md).
 

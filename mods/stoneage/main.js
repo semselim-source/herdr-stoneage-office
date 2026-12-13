@@ -20,7 +20,12 @@ import { Seats, seatId } from "./seats.js";
 import { depthSort, nextCrossing } from "./depth.js";
 import * as T from "./talk.js";
 import * as P from "./pokes.js";
-import { readPulse } from "./telemetry.js";
+import { readPulse, heatState } from "./telemetry.js";
+import { addSample, cardModel } from "./machinecard.js";
+import { labEvents } from "./labevents.js";
+import { taskTitle, lastWords, orcaRows } from "./orcacard.js";
+import { observe as scoreObserve, scoreView, hm } from "./scorecard.js";
+import { morningRun } from "./morning.js";
 import { t as TX } from "./strings.js";
 import * as U from "./ui.js";
 import { dayLight, lightLayer, backLight } from "./light.js";
@@ -70,6 +75,9 @@ const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 45, surface: 22, screen: [
 // All desks face the same way (the mirrored middle pair was dropped: the owner prefers them parallel). Kept as a
 // switch: set MIRROR_MIDDLE to true to mirror the middle two of every four again.
 const MIRROR_MIDDLE = false;
+// Fire animations (own art): the wall torches' flame (w-torch-fx over w-torch-off) and the blaze on a burning grill
+// (counter-fx over counter-charred). false = the older single-sprite flames (w-torch, counter-fire).
+const FIRE_FX = true;
 const mirrored = (i) => MIRROR_MIDDLE && (i % 4 === 1 || i % 4 === 2);
 // x (sprite px from the unit's left) of something `w` sprite px wide, flipped inside the unit for mirrored desks
 const mirrorX = (i, x, w = 0) => (mirrored(i) ? D2.unit - x - w : x);
@@ -183,6 +191,14 @@ export default class Office extends View {
             this.pulse = v && typeof v === "object" ? v : null;
           } catch { this.pulse = null; }
           if (this.pulse && !this.machinesOn) { this.machinesOn = true; saveNumber("office.machines", 1); }
+          // the machine cards' last 30 minutes (machinecard.js), kept across reloads
+          if (this.pulseHist === undefined) { try { this.pulseHist = JSON.parse(localStorage.getItem("office.pulseHist") ?? "null"); } catch { this.pulseHist = null; } }
+          this.pulseHist = addSample(this.pulseHist && typeof this.pulseHist === "object" ? this.pulseHist : {}, this.pulse, Date.now());
+          try { localStorage.setItem("office.pulseHist", JSON.stringify(this.pulseHist)); } catch {}
+          // lab events (a node down / back, fever, backup warning, a new bot PR) as notices in #ofis
+          const le = labEvents(this.labState ?? null, this.pulse, Date.now(), TX.lab);
+          this.labState = le.state;
+          for (const e of le.events) this.post({ who: "lab", text: e.text, kind: "notice", good: e.good }, cx);
           // A new draft PR from an issue bot (count from the probe's botPRs): the courier brings a sealed tablet to the chief's desk.
           const n = readPulse(this.pulse).botPRs;
           if (n != null) {
@@ -204,12 +220,38 @@ export default class Office extends View {
     this.orca = null; // dispatchId -> { who, state, label }
     if (!checking()) {
       const watch = (cx) => exec("/usr/local/bin/orca", ["orchestration", "worker-list", "--environment", "local", "--json"], { timeout: 15000 })
-        .then((r) => { try { this.orcaUpdate(JSON.parse(r.stdout)?.result?.workers ?? [], cx); } catch {} })
+        .then((r) => { try { const ws = JSON.parse(r.stdout)?.result?.workers ?? []; this.orcaWorkers = ws; this.orcaUpdate(ws, cx); } catch {} })
         .catch(() => {});
       watch(cx);
       cx.timer.every(30000, (cx) => watch(cx));
+      // The morning check (Orca automation "SAKRU sabah kontrolu", PLAN-025): its latest run every 10 minutes,
+      // read-only. Shown on TAMGA's card; a new run is told in #ofis (also when it failed — Orca calls it "completed").
+      const ORCA = "/usr/local/bin/orca";
+      const morning = async (cx) => {
+        try {
+          if (!this.morningId) {
+            const l = JSON.parse((await exec(ORCA, ["automations", "list", "--json"], { timeout: 15000 })).stdout);
+            const list = l?.result?.automations ?? l?.result ?? [];
+            this.morningId = (Array.isArray(list) ? list : []).find((x) => /sabah kontrol/i.test(String(x?.name ?? x?.title ?? "")))?.id ?? null;
+            if (!this.morningId) return;
+          }
+          const r = JSON.parse((await exec(ORCA, ["automations", "runs", "--id", this.morningId, "--limit", "1", "--json"], { timeout: 15000 })).stdout);
+          const runs = r?.result?.runs ?? r?.result ?? [];
+          const run = Array.isArray(runs) ? runs[0] : null;
+          if (!run) return;
+          const m = morningRun(run);
+          const fresh = this.morning && this.morningRunId !== run.id;
+          this.morning = m; this.morningRunId = run.id;
+          if (fresh && m) this.post({ who: "lab", kind: "notice", good: m.ok,
+            text: m.ok ? `🌅 ${TX.morning.title}: ${m.lines.join(" · ")}` : `⚠ ${TX.morning.title} ${TX.morning.failed}: ${m.error}` }, cx);
+          cx.notify();
+        } catch {}
+      };
+      cx.spawn(async (cx) => { await morning(cx); });
+      cx.timer.every(600000, (cx) => { cx.spawn(async (cx) => { await morning(cx); }); });
     }
-    // #ofis: the coworkers' mIRC-style channel (talk.js). Cosmetic only: pre-written lines, no model, no actions.
+    // #ofis: the coworkers' mIRC-style channel (talk.js): pre-written lines, no model, no actions — plus real lab events
+    // as -lab- notices (labevents.js, from the machine probe).
     this.ircLog = new IrcLog(150); // (unread = a line newer than the last one read: see irclog.js)
     this.irc = this.ircLog.lines;
     this.saying = {}; // character -> { text, until }
@@ -313,6 +355,14 @@ export default class Office extends View {
 
   // Since-when for idle and blocked, finishes for the pizza, and the incident sign.
   track(list, now, cx) {
+    // the daily scorecard (scorecard.js): finishes, working time, waits per agent; saved at most every 30 s
+    if (this.started) {
+      if (this.score === undefined) { try { this.score = JSON.parse(localStorage.getItem("office.scorecard") ?? "null"); } catch { this.score = null; } }
+      const prev = Object.fromEntries(Object.entries(this.seen).map(([k, v]) => [k, v?.status]));
+      this.score = scoreObserve(this.score, list, prev, now - (this.scoreAt ?? now), new Date(now).toDateString());
+      this.scoreAt = now;
+      if (now - (this.scoreSaved ?? 0) > 30000) { this.scoreSaved = now; try { localStorage.setItem("office.scorecard", JSON.stringify(this.score)); } catch {} }
+    }
     const changed = {};
     for (const s of spaces()) for (const t of s.tabs ?? []) changed[t.id] = t.changed_at;
     for (const a of list) {
@@ -324,6 +374,7 @@ export default class Office extends View {
       if (this.started && a.status === "done" && was && was !== "done") { this.finishes.push(now); this.tally(now); }
       if (this.started && was && was !== a.status && (a.status === "done" || a.status === "blocked") && this.who[a.address])
         this.say(T.react(this.who[a.address], a.status, this.present ?? []), cx);
+      if (this.started && was && was !== "blocked" && a.status === "blocked") this.notifyBlocked(a, now, cx);
       this.seen[a.address] = { status: a.status, who: this.who[a.address] };
     }
     this.finishes = this.finishes.filter((t) => now - t < PARTY_WINDOW);
@@ -940,9 +991,9 @@ export default class Office extends View {
   post(line, cx) {
     const d = new Date();
     const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    this.ircLog.push({ time, who: line.who, text: line.text, kind: line.kind ?? (line.text.startsWith("/me ") ? "action" : "msg") });
+    this.ircLog.push({ time, who: line.who, text: line.text, kind: line.kind ?? (line.text.startsWith("/me ") ? "action" : "msg"), ...(line.good ? { good: true } : {}) });
     this.irc = this.ircLog.lines;
-    if (line.who) this.saying[line.who] = { text: line.text.startsWith("/me ") ? `*${line.text.slice(4)}*` : line.text, until: Date.now() + 4800 };
+    if (line.who && line.kind !== "notice") this.saying[line.who] = { text: line.text.startsWith("/me ") ? `*${line.text.slice(4)}*` : line.text, until: Date.now() + 4800 };
     setShared("stoneage.irc", { log: this.irc, nicks: this.nicklist ?? [] });
     cx.notify();
     cx.timer.after(4900, (cx) => cx.notify());
@@ -1021,6 +1072,29 @@ export default class Office extends View {
   }
 
   // ⚙ quality: low (lighter on the machine) → balanced → high (more light rings, wider halos)
+  // Glowing mushrooms at the wall's foot (V6): left of the couch, right of the jar, right of Dino's nest — where
+  // there is room. [{x, base}] (x = the cluster's left edge).
+  shroomSpots(g) {
+    if (!A.SIZE["t-glowshrooms"] || g.compact) return [];
+    const S = g.S, w = A.w("t-glowshrooms"), base = (g.lanes?.[0] ?? g.backY) + 2 * S, out = [];
+    const ok = (x) => x > g.zones.xS + 4 * S && x + w < g.zones.xM - 4 * S;
+    if (g.at.couch != null) { const x = g.at.couch - w - 2 * S; if (x > g.zones.xS - 30 * S) out.push({ x, base: g.base.couch - 6 * S }); }
+    if (g.at.cooler != null) { const x = g.at.cooler + A.w("cooler") + 26 * S; if (ok(x)) out.push({ x, base }); }
+    if (g.at.dinonest != null) { const x = g.at.dinonest + A.w("t-dinonest") + 6 * S; if (ok(x)) out.push({ x, base }); }
+    return out;
+  }
+
+  // V6 foreground frame: dark silhouettes in the corners (roots hanging in at the top, a fern and a boulder at the
+  // bottom), drawn above the scene and its light — nearer than anything in the room — and below the UI.
+  foregroundFrame(W, H) {
+    if (!A.SIZE["fg-top-l"]) return [];
+    const f = (name, x, bottom) => A.still(name, x, bottom).opacity(0.94);
+    return [
+      f("fg-top-l", 0, A.h("fg-top-l")), f("fg-top-r", W - A.w("fg-top-r"), A.h("fg-top-r")),
+      f("fg-corner-l", 0, H), f("fg-corner-r", W - A.w("fg-corner-r"), H),
+    ];
+  }
+
   // The scene's minute of the day: the time button's fixed time, or the real time on "clock".
   sceneMinute() {
     const mode = TIME_MODES.includes(shared("stoneage.timeMode")) ? shared("stoneage.timeMode") : "auto";
@@ -1084,6 +1158,124 @@ export default class Office extends View {
     return U.leatherButton().id("feast-btn").when(on, (el) => el.bg(U.COLOR.woodLight))
       .on_click((_e, cx) => { if (!this.feast) this.startFeast(cx); cx.notify(); })
       .child(`🍖 ${TX.feast}`);
+  }
+
+  // An agent that starts waiting for approval: a macOS notification (osascript, the user's own Notification Centre),
+  // at most once a minute per agent, sent after render (a timer), never while checking. 🔔 turns it off/on.
+  notifyBlocked(a, now, cx) {
+    if (checking() || shared("stoneage.notify") === false) return;
+    this.notifiedAt ??= {};
+    if (now - (this.notifiedAt[a.address] ?? 0) < 60000) return;
+    this.notifiedAt[a.address] = now;
+    const q = (t) => String(t).replace(/[\\"]/g, "").slice(0, 80); // AppleScript string: no quotes or backslashes
+    const name = q(a.space_name + (a.tab_name ? ` · ${a.tab_name}` : ""));
+    const script = `display notification "${name}: ${q(TX.waitingNote)}" with title "${q(TX.officeTitle)}" sound name "Glass"`;
+    cx.timer.after(10, () => { exec("osascript", ["-e", script], { timeout: 5000 }).catch(() => {}); });
+  }
+
+  // ⚠ N: shown while agents wait for approval; jumps to the pane of the one waiting longest.
+  waitingButton(list) {
+    const waiting = list.filter((a) => a.status === "blocked" && a.pane)
+      .sort((x, y) => (this.blockedSince[x.address] ?? 0) - (this.blockedSince[y.address] ?? 0));
+    if (!waiting.length) return [];
+    return [U.leatherButton().id("waiting-btn").bg("#7a2a30").text_color("#ffd0d0")
+      .on_click(() => run("pane.focus", { pane: waiting[0].pane }))
+      .child(`⚠ ${waiting.length} ${TX.waiting}`)];
+  }
+
+  // 🔔 / 🔕: the approval notifications on or off (kept in shared state).
+  bellButton() {
+    const on = shared("stoneage.notify") !== false;
+    return U.leatherButton().id("bell-btn").on_click((_e, cx) => { setShared("stoneage.notify", !on); cx.notify(); }).child(on ? "🔔" : "🔕");
+  }
+
+  // 📜 Orca: shown once Orca has jobs; opens the Orca card (orcaCard). The number: jobs running now.
+  orcaButton() {
+    if (!this.orcaWorkers?.length) return [];
+    const on = Boolean(this.orcaOpen), busy = this.orcaBusy ?? 0;
+    return [U.leatherButton().id("orca-btn").when(on, (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => { this.orcaOpen = !on; this.orcaOpenAt = Date.now(); if (this.orcaOpen) this.orcaFetch(cx); cx.notify(); })
+      .child(`📜 Orca${busy ? ` · ${busy}` : ""}`)];
+  }
+
+  // The card's details, read-only (orca brief: the task; worker-read: the transcript's last words). A settled job's
+  // are read once and kept; a running job's last words are read again each time the card opens.
+  orcaFetch(cx) {
+    this.orcaDetail ??= {};
+    const ORCA = "/usr/local/bin/orca";
+    const read = async (args, t) => { try { return JSON.parse((await exec(ORCA, args, { timeout: t })).stdout); } catch { return null; } };
+    // (a click's cx is gone once the command returns: the work runs in cx.spawn, which hands out a lasting one)
+    cx.spawn(async (cx) => {
+      for (const r of orcaRows(this.orcaWorkers, this.orcaDetail)) {
+        const d = (this.orcaDetail[r.id] ??= {});
+        if (d.title === undefined) {
+          d.title = null;
+          d.title = taskTitle((await read(["orchestration", "brief", "--dispatch", r.id, "--json"], 15000))?.result?.preamble) ?? "";
+          cx.notify();
+        }
+        if (d.last === undefined || r.state === "running") {
+          d.last ??= null;
+          d.last = lastWords((await read(["orchestration", "worker-read", "--dispatch", r.id, "--limit", "500", "--json"], 20000))?.result) ?? "";
+          cx.notify();
+        }
+      }
+    });
+  }
+
+  // The Orca card under the buttons: the latest jobs, newest first — state, where, what it was asked, what it said
+  // last. Closes on a click or after two minutes.
+  orcaCard() {
+    if (!this.orcaOpen) return [];
+    const now = Date.now();
+    if (now - (this.orcaOpenAt ?? 0) > 120000) { this.orcaOpen = false; return []; }
+    this.wakeAt("orca-card", (this.orcaOpenAt ?? now) + 120050, this.cxNow);
+    const rows = orcaRows(this.orcaWorkers, this.orcaDetail ?? {});
+    const COLORS = { running: "#7fb2ff", done: "#7fd88f", failed: "#ff7a6e", stopped: "#b0a898", other: "#b0a898" };
+    const small = (t, c = U.COLOR.stoneLight) => div().text_size(U.TYPE.small).text_color(c).child(t);
+    return [div().id("orca-card").absolute().left(6).top(30).w(400).p(6).rounded(4).bg(U.COLOR.stoneDark)
+      .border_1().border_color(U.COLOR.stoneLight).flex().flex_col().gap(5).cursor_pointer()
+      .on_click((_e, cx) => { this.orcaOpen = false; cx.notify(); })
+      .child(div().flex().justify_between().items_center()
+        .child(div().text_size(U.TYPE.title).font_bold().text_color(U.COLOR.bone).child(TX.orca.title))
+        .child(small(`✕ ${TX.card.close}`)))
+      .children(rows.length ? rows.map((r) => div().flex().flex_col().gap(1)
+        .child(div().flex().items_center().gap(4)
+          .child(div().size(6).rounded_full().bg(COLORS[r.state]))
+          .child(div().text_size(U.TYPE.body).font_bold().text_color(U.COLOR.bone).child(r.place))
+          .child(small(TX.orca.state[r.state] ?? r.state, COLORS[r.state])))
+        .child(small(r.title == null ? TX.orca.loading : r.title || "—", U.COLOR.bone))
+        .when(Boolean(r.last), (el) => el.child(small(`“${r.last}”`)))) : [small(TX.orca.none)])];
+  }
+
+  // The daily scorecard under the tally stone: per agent today (jobs done, time working, approval waits, local or
+  // cloud), the day's total, the local share of the working time and yesterday's total. Closes on a click / 2 min.
+  scoreCard() {
+    if (!this.scoreOpen) return [];
+    const now = Date.now();
+    if (now - (this.scoreOpenAt ?? 0) > 120000) { this.scoreOpen = false; return []; }
+    this.wakeAt("score-card", (this.scoreOpenAt ?? now) + 120050, this.cxNow);
+    const v = scoreView(this.score, new Date(now).toDateString());
+    const tl = this.tally(null);
+    const W = this.size?.width ?? 800, CW = 330, p = this.tallyPos ?? { x: 6, y: 30 };
+    const small = (t, c = U.COLOR.stoneLight) => div().text_size(U.TYPE.small).text_color(c).child(t);
+    const cell = (t, w, c = U.COLOR.bone) => div().w(w).flex_shrink_0().text_size(U.TYPE.body).text_color(c).child(t);
+    const d = new Date(now);
+    return [div().id("score-card").absolute().left(Math.max(4, Math.min(W - CW - 4, Math.round(p.x - CW / 3)))).top(Math.round(p.y + 14))
+      .w(CW).p(6).rounded(4).bg(U.COLOR.stoneDark).border_1().border_color(U.COLOR.stoneLight).flex().flex_col().gap(4).cursor_pointer()
+      .on_click((_e, cx) => { this.scoreOpen = false; cx.notify(); })
+      .child(div().flex().justify_between().items_center()
+        .child(div().text_size(U.TYPE.title).font_bold().text_color(U.COLOR.bone).child(`${TX.score.title} · ${d.getDate()} ${TX.score.months[d.getMonth()]}`))
+        .child(small(`✕ ${TX.card.close}`)))
+      .child(div().flex().gap(4).child(cell("", 130)).child(cell(`✓ ${TX.score.done}`, 44, U.COLOR.stoneLight))
+        .child(cell(`⏱ ${TX.score.work}`, 76, U.COLOR.stoneLight)).child(cell(`⚠`, 24, U.COLOR.stoneLight)))
+      .children(v.rows.length ? v.rows.map((r) => div().flex().gap(4).items_center()
+        .child(div().w(130).flex_shrink_0().flex().gap(3).items_center()
+          .child(div().px(2).rounded(2).bg(r.local ? "#3f6b45" : "#4a4f6b").text_size(U.TYPE.small).text_color(U.COLOR.bone).child(r.local ? TX.score.local : TX.score.cloud))
+          .child(div().truncate().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(r.name)))
+        .child(cell(String(r.done), 44)).child(cell(hm(r.workMs), 76)).child(cell(String(r.waits), 24))) : [small(TX.score.none)])
+      .child(div().h(1).bg(U.COLOR.stone))
+      // the day's totals as on the tally stone (it counted from the start of the day; the rows only since the card existed)
+      .child(small(`${TX.score.total}: ${tl.n}${v.localShare == null ? "" : ` · ${TX.score.localShare} %${v.localShare}`}${tl.y != null ? ` · ${TX.score.yesterday}: ${tl.y}` : ""}`, U.COLOR.bone))];
   }
 
   startFeast(cx) {
@@ -1337,7 +1529,7 @@ export default class Office extends View {
     const arrived = (key) => at && at.spot === `mammoth-${key}` && reached(at, now);
     const go = (key, x, y, extra = {}) => { this.critters.mammoth = { x, y, since: key, ...extra }; };
     const wake = (ms) => this.wakeAt("mammoth", now + Math.max(50, ms), cx);
-    const tip = (x, y, face) => ({ x: x + face * 13 * S, y: y - 27 * S });
+    const tip = (x, y, face) => ({ x: x + face * 9 * S, y: y - 21 * S }); // the firefighter spray sprite's trunk end
     // The jar can be reached from either side: the side nobody is standing at, and the other one if it has not
     // got there within 8 s (someone chatting by the jar used to keep it waiting there for good).
     const jarSpot = (side) => ({ x: side < 0 ? g.coolerX - 12 * S : g.coolerX + A.w("cooler") + 12 * S, y: g.base.cooler + 4 * S, face: side < 0 ? 1 : -1 });
@@ -2015,9 +2207,11 @@ export default class Office extends View {
         ...floor.filter((o) => !o.ui).map((o) => o.el),
         ...this.waterJet(W, H),
         ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchLit ? this.torchPts ?? [] : [],
-          windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
+          part: this.dayPart, glows: this.shroomSpots(g).map((m) => ({ x: m.x + A.w("t-glowshrooms") / 2, y: m.base - A.h("t-glowshrooms") * 0.55 })), windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
           lamp: g.at.lamp != null ? { x: g.at.lamp + A.w("floorlamp") / 2, y: g.floorY - A.h("floorlamp") + 8 * S } : null }),
         ...(this.fireflyEls ?? []),
+        ...(this.torchLit && FIRE_FX ? this.flameEls ?? [] : []),
+        ...this.foregroundFrame(W, H),
         ...floor.filter((o) => o.ui).map((o) => o.el),
         ...this.labels(g, byDesk, deskCount),
         ...(this.compactBoard ? [this.compactBoard] : []),
@@ -2025,7 +2219,9 @@ export default class Office extends View {
         ...(alarmed.length ? D.alarm(W, H, g.deskRect(this.desk[alarmed[0].address]).left + 20 * S) : []),
         ...(hovered && this.at[hovered.address] ? [this.thought(hovered, this.at[hovered.address], g)] : []),
         ...(list.length ? [] : [this.sign(W, g)]),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), this.debugButton(), ...this.pagerButtons(g)]),
+        ...this.orcaCard(),
+        ...this.scoreCard(),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), this.bellButton(), ...this.orcaButton(), this.debugButton(), ...this.waitingButton(list), ...this.pagerButtons(g)]),
       ]);
   }
 
@@ -2198,8 +2394,15 @@ export default class Office extends View {
       if (m === "m-tamga") return TX.backup[st.level] ?? TX.unknown;
       const g1 = st.gpu == null ? TX.gpuUnknown : TX.gpu(st.gpu);
       const m1 = st.models == null ? TX.modelsUnknown : TX.models(st.models);
-      return st.level === "warning" ? `${TX.level.warning} ${TX.vram(Math.round(st.vram * 100))}` : `${g1} · ${m1}`;
+      const t1 = st.temp != null && ["hot", "fever", "cooling"].includes(this.heat?.[m]?.heat) ? ` · ${st.temp}°` : "";
+      return (st.level === "warning" ? `${TX.level.warning} ${TX.vram(Math.round(st.vram * 100))}` : `${g1} · ${m1}`) + t1;
     };
+    // heat from the probe's temperatures (telemetry.js heatState), kept per machine between renders
+    this.heat ??= {};
+    for (const m of ["m-tulpar", "m-tengri"]) {
+      const t = tm[m]?.level === "offline" ? null : tm[m]?.temp ?? null;
+      if (this.heat[m]?.temp !== t || this.heat[m]?.heat === "cooling") this.heat[m] = heatState(this.heat[m], t, Date.now());
+    }
     const state = Object.fromEntries(MACHINES.map((m) => {
       const st = tm[m];
       const known = !["unknown", "offline"].includes(st.level);
@@ -2228,11 +2431,104 @@ export default class Office extends View {
       return [
         // offline: greyed out; unknown (probe silent or unreadable): half-faded, caption says so
         { y: f, el: A.still(name, x, f, S * k).when(!st.up, (el) => el.opacity(0.35)).when(st.up && !st.known, (el) => el.opacity(0.6)) },
+        ...(st.up ? this.heatFx(this.heat[m]?.heat, x, f, mw, mh, S) : []),
+        // click the machine: its card (machineCard); a second click, or a click on the card, closes it
+        { ui: true, y: f + 0.02, el: div().id(`mcard-hit-${m}`).absolute().left(Math.round(x)).top(Math.round(f - mh)).w(Math.round(mw)).h(Math.round(mh))
+          .cursor_pointer().on_click((_e, cx) => { this.card = this.card === m ? null : m; this.cardAt = Date.now(); cx.notify(); }) },
+        ...(this.card === m ? [{ ui: true, y: 1e6, el: this.machineCard(g, m, x, f, mw, mh, back) }] : []),
         // a stone tablet above it (name / reading in its state colour), drawn in the label layer above the light
         { ui: true, y: f + 0.01, el: div().absolute().left(Math.round(g.mSlot[m]?.x ?? x)).top(back ? f - mh - 15 * S : f + 1 * S).w(Math.round(g.mSlot[m]?.w ?? mw)).flex().justify_center()
           .child(U.tablet(label, S >= 2 && (g.mSlot[m]?.w ?? 0) >= 86 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0, st.known && st.gpu != null ? st.gpu / 100 : null)) },
       ];
     });
+  }
+
+  // The machine card: a stone tablet over the machine with what the probe knows (machinecard.js) and its last 30
+  // minutes as small bar graphs. Kept inside the strip; closes on a click, or by itself after two minutes.
+  machineCard(g, m, x, f, mw, mh, back) {
+    const S = g.S, W = this.size?.width ?? 800, now = Date.now();
+    if (now - (this.cardAt ?? 0) > 120000) { this.card = null; return div(); }
+    this.wakeAt("card", (this.cardAt ?? now) + 120050, this.cxNow);
+    const c = cardModel(this.pulse, m, this.pulseHist ?? {}, now, TX.card);
+    // TAMGA: the latest morning check (Orca, 08:00) under its own lines
+    if (m === "m-tamga" && this.morning) {
+      const mr = this.morning, d = mr.at ? new Date(mr.at) : null;
+      const when = d ? `${d.getDate()} ${TX.score.months[d.getMonth()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
+      c.lines.push([TX.morning.short, mr.ok ? `${when}` : `⚠ ${when} ${TX.morning.failed}`]);
+      if (!mr.ok) c.lines.push(["", mr.error]);
+      if (mr.ok) for (const l of mr.lines.slice(0, 4)) c.lines.push(["", l]);
+    }
+    const CW = m === "m-tamga" ? 250 : 210, BAR = 3, GH = 16; // (TAMGA: room for the morning check's error)
+    const col = (kind, v, raw) => kind === "up" ? (v ? U.LEVEL.idle : U.LEVEL.warning)
+      : kind === "temp" ? (raw >= 85 ? U.LEVEL.warning : raw >= 70 ? U.LEVEL.high : U.LEVEL.idle) : (v >= 0.8 ? U.LEVEL.high : v >= 0.1 ? U.LEVEL.active : U.LEVEL.idle);
+    const graph = (gr) => div().flex().flex_col().gap(1)
+      .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(gr.label))
+      .child(div().h(GH).flex().items_end().gap(0).bg(U.COLOR.ink).rounded(2).px(1).children(gr.values.map((v, i) =>
+        div().w(BAR).h(v == null ? 0 : Math.max(1, Math.round((gr.kind === "up" ? 1 : v) * (GH - 2)))).bg(v == null ? U.COLOR.ink : col(gr.kind, v, gr.raw?.[i])))));
+    const empty = c.graphs.every((gr) => gr.values.every((v) => v == null));
+    const card = div().id(`mcard-${m}`).w(CW).p(5).rounded(4).bg(U.COLOR.stoneDark).border_1().border_color(U.COLOR.stoneLight)
+      .flex().flex_col().gap(3).cursor_pointer().on_click((_e, cx) => { this.card = null; cx.notify(); })
+      .child(div().flex().items_center().justify_between()
+        .child(div().flex().items_center().gap(3)
+          .child(div().size(6).rounded_full().bg(U.LEVEL[c.level] ?? U.LEVEL.unknown))
+          .child(div().text_size(U.TYPE.title).font_bold().text_color(U.COLOR.bone).child(c.title)))
+        .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(`✕ ${TX.card.close}`)))
+      .children(c.lines.map(([k, v]) => div().flex().gap(4)
+        .child(div().w(64).flex_shrink_0().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(k))
+        .child(div().flex_1().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(v))))
+      .when(empty, (el) => el.child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(TX.card.collecting)))
+      .when(!empty, (el) => el.children(c.graphs.map(graph)));
+    // above the machine (back row: above its name tablet too); inside the strip left and right, not above its top
+    const estH = 34 + c.lines.length * 13 + c.graphs.length * 30;
+    const left = Math.max(4, Math.min(W - CW - 4, Math.round(x + mw / 2 - CW / 2)));
+    const top = Math.max(4, Math.round(f - mh - (back ? 17 * S : 2 * S) - estH));
+    return div().absolute().left(left).top(top).child(card);
+  }
+
+  // A machine's heat, drawn over its sprite (no new art, pixels on the sprite grid):
+  //   hot     — heat waves rising off its top
+  //   fever   — taller, redder waves, a red flush over the machine, sweat drops running down its sides
+  //   cooling — cold blue puffs drifting off it and frost twinkles (after a hot spell, for 90 s)
+  heatFx(heat, x, f, mw, mh, S) {
+    if (!heat || heat === "normal") return [];
+    const now = Date.now(), still = this.reducedMotion, T = still ? 0 : now;
+    if (!still) this.wakeAt("heat", now + 200, this.cxNow);
+    const snap = (v) => Math.round(v / S) * S;
+    const px = (X, Y, w, h, color, a) => div().absolute().left(snap(X)).top(snap(Y)).w(Math.max(S, snap(w))).h(Math.max(S, snap(h))).bg(color).opacity(a);
+    const top = f - mh, out = [];
+    // drawn above the light layer (like the fireflies): heat and frost glow, the night veil must not swallow them
+    const el = (e, dy = 0.004) => out.push({ ui: true, y: f + dy, el: e });
+    if (heat === "hot" || heat === "fever") {
+      const fever = heat === "fever", n = fever ? 4 : 3, rise = (fever ? 20 : 15) * S;
+      for (let i = 0; i < n; i++) {
+        const cx0 = x + mw * (0.22 + (0.56 * i) / Math.max(1, n - 1));
+        for (let k = 0; k < 6; k++) {                     // one wave: 6 pixels going up, wiggling, fading out
+          const ph = (T / 700 + i * 0.37 + k / 6) % 1, yy = top + mh * 0.45 - ph * rise; // from the upper body up to its top (the tablet sits above)
+          const xx = cx0 + Math.sin(ph * Math.PI * 3 + i * 2) * 2 * S;
+          el(px(xx, yy, S, 2 * S, fever ? (k % 2 ? "#ff7a3a" : "#ffc070") : "#ffd9a0", (1 - ph) * (fever ? 0.75 : 0.5)));
+        }
+      }
+      if (fever) {
+        el(div().absolute().left(snap(x + mw * 0.1)).top(snap(top + mh * 0.1)).w(snap(mw * 0.8)).h(snap(mh * 0.85)).rounded(6 * S).bg("#ff3010").opacity(still ? 0.16 : 0.12 + 0.06 * Math.sin(T / 400)));
+        for (const [sx, d] of [[0.18, 0], [0.82, 0.5]]) {  // sweat drops down both sides
+          const ph = (T / 1300 + d) % 1;
+          el(px(x + mw * sx, top + mh * (0.2 + 0.55 * ph), 2 * S, 3 * S, "#cfeeff", 0.95 * (1 - ph * 0.7)));
+        }
+      }
+    } else if (heat === "cooling") {
+      for (let i = 0; i < 4; i++) {                       // cold puffs drifting out and up, left and right
+        const ph = (T / 1600 + i / 4) % 1, side = i % 2 ? 1 : -1;
+        const xx = x + mw / 2 + side * (mw * 0.35 + ph * 10 * S), yy = top + mh * 0.35 - ph * 8 * S;
+        el(px(xx, yy, (2 + ph * 2) * S, (2 + ph * 2) * S, "#bfe6ff", 0.7 * (1 - ph)));
+      }
+      for (let i = 0; i < 3; i++) {                       // frost twinkles on the machine
+        const on = still ? 1 : (Math.sin(T / 300 + i * 2.1) + 1) / 2;
+        const xx = x + mw * (0.25 + 0.25 * i), yy = top + mh * (0.25 + 0.15 * (i % 2));
+        el(px(xx, yy, S, S, "#ffffff", 0.9 * on)); el(px(xx - S, yy, S, S, "#d8f2ff", 0.5 * on)); el(px(xx + S, yy, S, S, "#d8f2ff", 0.5 * on));
+        el(px(xx, yy - S, S, S, "#d8f2ff", 0.5 * on)); el(px(xx, yy + S, S, S, "#d8f2ff", 0.5 * on));
+      }
+    }
+    return out;
   }
 
   // TULPAR's raptor: sprints flat out above 80 % GPU; when the work stops it first has a water break (one minute),
@@ -2318,10 +2614,21 @@ export default class Office extends View {
     const base = g.wallBottom - 14 * S; // bottom of the bracket, same for every torch
     // between every second pair of the page's desk columns, plus one before the first and after the last
     const n = g.deskIdx.length, c0 = g.deskCenter(g.deskIdx[0]), col = g.slot || D2.unit * S * 0.7;
+    this.flameEls = [];
     const xs = [];
     for (let k = 0; k <= n; k += 2) xs.push(Math.round(c0 - col / 2 + k * col));
     // (their light, and its flicker, is drawn by light.js over the room, from these flame points)
     this.torchPts = xs.map((cx) => ({ x: cx, y: base - th * 0.85 }));
+    // FIRE_FX: a lit torch is the unlit torch with its flame animation on the wrap
+    if (this.torchLit && FIRE_FX && A.SIZE["w-torch-fx"] && A.SIZE["w-torch-off"]) {
+      const cup = base - A.h("w-torch-off") + 3 * S; // the wrap's top: the flame grows out of it
+      // (light from the flame's middle; no bright core disc: the flame art is bright itself)
+      this.torchPts = xs.map((cx) => ({ x: cx, y: cup - 10 * S, noCore: true }));
+      // the flames are light themselves: drawn above the light layer (renderOffice), so neither the night veil nor the
+      // moonlit window views redrawn there can cover them
+      this.flameEls = xs.map((cx) => A.still("w-torch-fx", cx - A.w("w-torch-fx") / 2, cup));
+      return xs.map((cx) => A.still("w-torch-off", cx - A.w("w-torch-off") / 2, base));
+    }
     const name = this.torchLit || !A.SIZE["w-torch-off"] ? "w-torch" : "w-torch-off";
     return xs.map((cx) => A.still(name, cx - A.w(name) / 2, base));
   }
@@ -2355,7 +2662,9 @@ export default class Office extends View {
       else marks.push(div().absolute().left(gx - S * 0.5).top(gy + rowH / 2 - S * 0.4).w(groupW).h(Math.max(1, S * 0.6)).bg("#3b3833"));
     }
     const fresh = this.tallyAt && Date.now() - this.tallyAt < 2500;
-    return div().absolute().left(x).top(y).w(w).h(h)
+    this.tallyPos = { x, y: y + h };
+    return div().id("tally-stone").absolute().left(x).top(y).w(w).h(h)
+      .cursor_pointer().on_click((_e, cx) => { this.scoreOpen = !this.scoreOpen; this.scoreOpenAt = Date.now(); cx.notify(); })
       .child(A.still("w-tally", 0, h))
       .children(marks)
       .when(fresh, (el) => el.children([0, 1, 2].map((k) => div().absolute().left(face.x + face.w / 2 + (k - 1) * 3 * S)
@@ -2510,15 +2819,18 @@ export default class Office extends View {
 
   grillSprite(gr) {
     const name = gr.stage === "raw" ? "counter-raw" : gr.stage === "cooked" ? ROAST[Math.min(3, gr.bites)]
-      : gr.stage === "bones" ? "counter-bones" : gr.stage === "fire" ? "counter-fire" : "counter-charred";
+      : gr.stage === "bones" ? "counter-bones" : gr.stage === "fire" ? (FIRE_FX && A.SIZE["counter-fx"] ? "counter-charred" : "counter-fire") : "counter-charred";
     return A.SIZE[name] ? name : "counter";
   }
 
   lounge(g, pizzaHere, when, roast = "counter") {
     const { S, at, base } = g;
     const gy = base.counter;
+    // FIRE_FX: a grill on fire is the charred grill with the blaze animation on it
+    const blaze = this.grill?.stage === "fire" && FIRE_FX && A.SIZE["counter-fx"];
     const items = [
       { y: gy, el: A.still(roast, at.counter, gy) },
+      ...(blaze ? [{ y: gy + 0.005, el: A.still("counter-fx", at.counter + A.w(roast) / 2 - A.w("counter-fx") / 2, gy - A.h(roast) * 0.44) }] : []), // the flames' foot fades out (art), no hard edge on the rim
       { y: gy + 0.01, el: div().id("grill-hit").absolute().left(at.counter).top(gy - A.h(roast)).w(A.w(roast)).h(A.h(roast))
         .children([...this.fxEls(this.fxFor("grill"), A.w(roast), A.h(roast), S), this.talkBubble("grill", -14, A.w(roast) / S)].filter(Boolean))
         .cursor_pointer().on_click((_e, cx) => this.poke("grill", "grill", cx)) },
@@ -2536,6 +2848,7 @@ export default class Office extends View {
       ...(at.plantL == null ? [] : [{ y: base.plantL, el: A.still("fig", at.plantL + A.w("fig") * 0.225 - A.w("fig") / 2, base.plantL) }]),
       ...(at.plantS == null || !A.SIZE["palm"] ? [] : [{ y: base.plantS, el: A.still("palm", at.plantS + A.w("palm") * 0.2 - A.w("palm") / 2, base.plantS) }]),
       ...(at.tortoisehome == null ? [] : [{ y: base.tortoisehome - 4 * S, el: A.still("t-tortoisehome", at.tortoisehome, base.tortoisehome) }]),
+      ...this.shroomSpots(g).map((m) => ({ y: m.base - 0.2, el: A.still("t-glowshrooms", m.x, m.base) })),
       ...this.machines(g),
     ];
     if (when === "halloween") items.push(...[[at.counter - 14 * S, gy + 4 * S], [at.couch - 16 * S, base.couch + 4 * S]]
@@ -2914,7 +3227,7 @@ export default class Office extends View {
     else if (st === "done") bubble = this.bubble(top - 4 * S, "#2f9a50").child("✓");
 
     return this.walkerBox(`person-${a.address}`, at)
-      .cursor_pointer().on_click((_e, cx) => this.poke(`p:${a.address}`, who, cx))
+      .cursor_pointer().on_click((_e, cx) => (a.status === "blocked" && a.pane ? run("pane.focus", { pane: a.pane }) : this.poke(`p:${a.address}`, who, cx)))
       .on_hover((h, cx) => {
         if (h) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;

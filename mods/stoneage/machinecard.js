@@ -1,0 +1,71 @@
+// The machine card (click a machine): what the probe knows about it now, and its last 30 minutes. Pure: no gpui, so
+// node can test it (art-src/test-card.mjs). The history is a list of samples per machine, one per probe (~30 s).
+import { readPulse } from "./telemetry.js";
+
+export const HIST_MS = 30 * 60 * 1000;
+const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+
+// hist: { "m-tulpar": [{ t, gpu, temp, up }], … } → a new hist with this probe's sample added and anything older
+// than 30 minutes (or from the future: a changed clock) dropped.
+export function addSample(hist, pulse, now) {
+  const st = readPulse(pulse);
+  const out = {};
+  for (const m of ["m-tulpar", "m-tengri", "m-tamga"]) {
+    const s = st[m] ?? {};
+    const up = s.level === "offline" ? false : s.level === "unknown" ? null : true;
+    const keep = (hist?.[m] ?? []).filter((x) => x && x.t > now - HIST_MS && x.t <= now);
+    out[m] = [...keep, { t: now, gpu: s.gpu ?? null, temp: s.temp ?? null, up }];
+  }
+  return out;
+}
+
+// pulse: the probe line; m: machine; hist: addSample's result; now: ms; tx: strings (TX.card).
+// Returns { title, level, lines: [[label, value]], graphs: [{ label, values: [0..1 | null], kind }] }.
+export function cardModel(pulse, m, hist, now, tx) {
+  const st = readPulse(pulse)[m] ?? { level: "unknown" };
+  const name = m.slice(2).toUpperCase();
+  const samples = (hist?.[m] ?? []).filter((x) => x.t > now - HIST_MS);
+  const ago = (iso) => {
+    const t = Date.parse(iso ?? "");
+    if (!Number.isFinite(t)) return tx.noBackup;
+    const d = new Date(t), hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm} (${tx.ago(Math.max(0, now - t) / 3600000)})`;
+  };
+  // 60 slots of 30 s over the half hour, oldest left; a slot without a sample stays empty (null)
+  const series = (f) => {
+    const out = Array(60).fill(null);
+    for (const x of samples) { const k = 59 - Math.floor((now - x.t) / 30000); if (k >= 0 && k < 60) out[k] = f(x); }
+    return out;
+  };
+  if (m === "m-tamga") {
+    const o = pulse?.tamga ?? {};
+    const nodes = ["tengri", "tulpar"].map((n) => [n.toUpperCase(), `${tx.lastBackup.toLowerCase()} ${ago(pulse?.[n]?.lastBackup)}`]);
+    return {
+      title: name, level: st.level,
+      lines: [[tx.state, o.up === true ? tx.reachable : o.up === false ? tx.unreachable : "?"], ...nodes, ["", tx.window]],
+      graphs: [{ label: tx.upGraph, kind: "up", values: series((x) => (x.up == null ? null : x.up ? 1 : 0)) }],
+    };
+  }
+  const p = pulse?.[m.slice(2)] ?? {};
+  const names = Array.isArray(p.modelNames) ? p.modelNames.filter((x) => typeof x === "string" && x) : [];
+  if (m === "m-tulpar" && (num(pulse?.llama) ?? 0) > 0) names.push("gpt-oss-120b (llama.cpp)");
+  const mem = num(p.mem), memTotal = num(p.memTotal), modelMem = num(p.modelMem);
+  const gb = (mib) => (mib / 1024).toFixed(1);
+  const vram = mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB (${Math.round((mem / memTotal) * 100)} %)`
+    : modelMem != null ? (modelMem > 0 ? `${gb(modelMem)} GB ${tx.modelMem}` : "—") : "?";
+  const gt = num(p.gpuTemp), ct = num(p.cpuTemp);
+  const temp = gt == null && ct == null ? "?" : `GPU ${gt ?? "?"}° · CPU ${ct ?? "?"}°`;
+  return {
+    title: name, level: st.level,
+    lines: [
+      [tx.models, names.length ? names.join(", ") : st.models == null ? "?" : tx.noModels],
+      [tx.vram, vram],
+      [tx.temp, temp],
+      [tx.lastBackup, ago(p.lastBackup)],
+    ],
+    graphs: [
+      { label: tx.gpuGraph, kind: "gpu", values: series((x) => (x.gpu == null ? null : Math.min(1, x.gpu / 100))) },
+      { label: tx.tempGraph, kind: "temp", values: series((x) => (x.temp == null ? null : Math.max(0, Math.min(1, (x.temp - 30) / 60)))), raw: series((x) => x.temp) },
+    ],
+  };
+}

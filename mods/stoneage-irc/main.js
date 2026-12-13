@@ -19,6 +19,8 @@ export default class Irc extends View {
       const time = div().text_color("#808080").child(`[${l.time}]`);
       if (l.kind === "join" || l.kind === "part")
         return div().id(`l${i}`).flex().gap(6).child(time).child(div().flex_1().text_color(l.kind === "join" ? "#009300" : "#7f0000").child(l.text));
+      if (l.kind === "notice") // lab events (stoneage labevents.js): -lab- in green (good news) or dark red
+        return div().id(`l${i}`).flex().gap(6).child(time).child(div().flex_1().text_color(l.good ? "#009300" : "#7f0000").child(`-${l.who}- ${l.text}`));
       if (l.kind === "action")
         return div().id(`l${i}`).flex().gap(6).child(time).child(div().flex_1().text_color("#9c009c").child(`* ${nick} ${l.text.slice(4)}`));
       return div().id(`l${i}`).flex().gap(6).child(time)
