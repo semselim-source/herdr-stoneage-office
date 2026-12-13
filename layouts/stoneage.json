@@ -78,7 +78,7 @@
             "px": 320
           },
           "min": 170,
-          "max": 520,
+          "max": 900,
           "content": {
             "mod": "stoneage"
           }

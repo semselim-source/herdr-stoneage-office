@@ -1973,20 +1973,20 @@ export default class Office extends View {
     const list = agents();
     // the part of the day by the scene time (the time button, or the real time on "clock"): daypart.js
     this.dayPart = DP.partOf(this.sceneMinute());
-    // Agents on other machines are working from home: they're on the video call, not in a chair.
+    // Agents on other machines (ssh machines in Herdr) sit at desks like everyone else; their nameplate names the machine.
     const now = Date.now();
     // Orca workers come in as coworkers while they work: a desk, a character, typing; read-only.
     const visitors = this.orcaFakes();
-    let here = [...list.filter((a) => !remote(a.address)), ...visitors];
+    let here = [...list, ...visitors];
     const all = terminals();
     setAgentOrder(list.map((a) => a.address));
 
-    // Whole sprite pixels where the strip allows: 2px each by default, 3px when it's tall.
-    // Whole-number sprite scale only (S = 1 or 2 screen px per sprite px): sprite files are 4 px per sprite px, so
-    // on a 2x display S=2 is exactly 1:1 and S=1 exactly 2:1 — never the soft, uneven 1.5x / 3x resampling.
-    // (and S=1 on a strip too narrow for the scene's minimum at S=2: nothing may leave the viewport)
+    // Zoom follows the strip: drag the line under the office down and the scene grows. Whole steps only
+    // (S = 1, 2 or 4 screen px per sprite px): sprite files are 4 px per sprite px, so on a 2x display S=1 is exactly
+    // 2:1, S=2 1:1 and S=4 1:2 — never the soft, uneven 1.5x / 3x resampling. A step needs twice the height of the
+    // one below it and the scene's minimum width at that scale (nothing may leave the viewport).
     const minAt = (k) => minWidth({ door: A.SIZE["door"][0], couch: A.SIZE["couch-lavender"][0], unit: D2.unit }, k);
-    A.setScale(H < 210 || W < minAt(2) ? 2 : 4);
+    A.setScale(H >= 420 && W >= minAt(4) ? 8 : H < 210 || W < minAt(2) ? 2 : 4);
     const deskCount = Math.max(MIN_DESKS, here.length, ...Object.values(this.desk).map((i) => i + 1));
     this.deskCount = deskCount;
     this.blockedCount = list.filter((a) => a.status === "blocked").length;
@@ -2260,7 +2260,7 @@ export default class Office extends View {
     ];
 
     // Along the wall. Over the room: windows and pictures, with the incident sign,
-    // Employee of the Month and the remote call in the first odd spots, and plants hanging
+    // Employee of the Month in the first odd spots, and plants hanging
     // between. Either side of the room, where the strip is wide: furniture and more windows.
     const winH = Math.max(36, Math.min(96, rail - 44));
     const winWas = (this.windowRects ?? []).map((r) => r.x).join(",");
@@ -2268,10 +2268,6 @@ export default class Office extends View {
     const weather = this.weather ?? (when === "winter" ? "snow" : null);
     const turns = new Map(all.map((t) => [t.address, t.turn ?? 0]));
     const star = [...list].sort((a, b) => (turns.get(b.address) ?? 0) - (turns.get(a.address) ?? 0))[0];
-    const remotes = list.filter((a) => remote(a.address)).map((a) => ({
-      address: a.address, pane: a.pane, who: this.who[a.address], machine: a.address.split("/")[0],
-      name: a.space_name, status: a.status, title: a.title || a.tab_name || a.space_name,
-    }));
     const blockedNow = list.some((a) => a.status === "blocked");
     const specials = [
       // the bird's nest is placed from the portrait's spot (in geometry, before this runs): when the spot moves,
@@ -2282,7 +2278,6 @@ export default class Office extends View {
         if (!A.SIZE["w-alarmbird"]) return pic;
         const bird = D.alarmBird(x + 12 - A.w("w-alarmbird") - 14, 8, Math.floor((now - this.incident) / DAY), blockedNow, Boolean(this.alarmedNow));
         return div().absolute().left(0).top(0).size_full().child(bird).child(pic); },
-      ...(remotes.length ? [(x) => D.videoWall(x + 4, 12, winH + 4, remotes)] : []),
     ];
     const clockX = zoneX - A.w("clock-cat") - 16;
     // (a nest beside the portrait sits in the portrait's own slot gap; only a free-standing nest reserves wall)
@@ -2997,7 +2992,7 @@ export default class Office extends View {
     return U.plank(focused).max_w(this.g?.plateMax ?? (A.SLOT - 8) * A.P)
       .child(div().size(6).flex_none().rounded_full().bg(U.STATUS[a.status] ?? U.STATUS.idle))
       .child(this.spaceTile(a.space))
-      .when(remote(a.address), (el) => el.child(div().flex_none().text_size(9).child("🎧")))
+      .when(remote(a.address), (el) => el.child(div().flex_none().text_size(9).opacity(0.8).child(`🖧 ${a.address.split("/")[0]}`)))
       .child(div().truncate().child(a.space_name + (a.tab_name ? ` · ${a.tab_name}` : "")));
   }
 

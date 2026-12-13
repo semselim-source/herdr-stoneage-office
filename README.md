@@ -27,7 +27,7 @@ Every agent you start walks in through the cave door and sits down at a stone de
 - **Rock-paper-scissors:** now and then two idle coworkers play taş-kağıt-makas at the water jar. The loser sulks off to the couch and gets someone up from it (they wake, stand up and step off before the loser sits down), and that one plays the winner. Two wins take the game.
 - **Double-click the baby dino:** it wakes up and goes looking for the toddler (you know what happens next), or, if she has gone home, it trots off to its nest for a nap.
 - **Double-click the mammoth calf:** if the pterodactyl is out flying, the calf fills its trunk and soaks it, and the bird flees through a window.
-- **Kind to your eyes and CPU:** a 🐢 button stills every decorative animation (animated sprites show their first frame). Rendering takes about 2–3 ms. The scene fits strips from 170 to 520 px tall and from about 240 px wide; with many agents the desks are paged (◀ masa 1/2 ▶).
+- **Kind to your eyes and CPU:** a 🐢 button stills every decorative animation (animated sprites show their first frame). Rendering takes about 2–3 ms. The scene fits strips from 170 to 900 px tall (and zooms in from 420 px) and from about 240 px wide; with many agents the desks are paged (◀ masa 1/2 ▶).
 - **An alarm bird:** a little red dino-bird dozes in a bone cage beside the employee-of-the-month portrait. When an agent is blocked it wakes up screaming in its cage, and if nobody helps for five minutes it panics.
 - **Never miss an approval:** when an agent starts waiting for you, macOS shows a notification (🔔 turns it off). A "waiting" button appears in the top bar and jumps to the first waiting agent's pane; clicking a coworker with a raised hand does the same.
 - **Daily scorecard:** click the tally stone on the wall for today's work per agent: time spent working, waiting and idle, and tasks finished.
@@ -44,13 +44,19 @@ Every agent you start walks in through the cave door and sits down at a stone de
 
 ## Install
 
-Tell your agent:
+One command (one ~13 MB download, then a copy and `herdr-app check`, under a minute):
 
 ```
-Read ~/.config/herdr-app/AGENTS.md, then add this layout: github.com/semselim-source/herdr-stoneage-office
+curl -fsSL https://raw.githubusercontent.com/semselim-source/herdr-stoneage-office/main/install.sh | sh
 ```
 
-It copies `layouts/stoneage.json` and the two mods (`stoneage`, `stoneage-irc`) into your Herdr home and checks them. Then switch to the layout from Settings or with `layout.switch stoneage`. Your own layout stays as it was.
+Or from a clone: `git clone --depth 1 https://github.com/semselim-source/herdr-stoneage-office && sh herdr-stoneage-office/install.sh`. Or tell your agent: *"Run install.sh from github.com/semselim-source/herdr-stoneage-office"* (one step, not one file at a time).
+
+It copies `layouts/stoneage.json` and the two mods (`stoneage`, `stoneage-irc`) into your Herdr home (mods already there go to `backups/` first) and checks them. Then pick **stoneage** in Settings or run `layout.switch stoneage`. Your own layout stays as it was. Run the same command again to update.
+
+**Bigger or smaller:** drag the line under the office. From about 420 px tall the whole scene zooms to twice the size (sharp, whole pixels); under 210 px it drops to half.
+
+**Agents on other machines** (ssh machines added in Herdr) sit at desks like local ones; their nameplate shows the machine's name.
 
 **What it runs:** nothing reaches the network by default. Two features call local programs, and only if those programs exist on your machine:
 

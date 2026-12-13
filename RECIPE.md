@@ -14,7 +14,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - a footer (`workspace-chrome` with `props.footer: true`, 69 px).
 - **Work column**, from top to bottom:
   - tabs (`tabs`, 42 px, drags the window);
-  - **the office strip** (mod `stoneage`, 320 px, resizable 170–520);
+  - **the office strip** (mod `stoneage`, 320 px, resizable 170–900);
   - a row (padding 8, gap 8) with the active tab's panes and a hidden 368 px panel (280–900). Panes have the `pane` header (always shown, 30 px, top), a 1 px border and a focus ring. The panel stacks `files` over `changes`;
   - the status bar (`workspace-status`, 28 px).
 
@@ -71,11 +71,11 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 | idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. Typing is only ever drawn at one's own desk. |
 
 - **Characters:** an agent's program picks its character when that one is free (`claude`→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
-- **Arriving and leaving:** new agents walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
+- **Arriving and leaving:** new agents (on this computer or on an ssh machine; the nameplate then names the machine) walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
 - **Sub-agents** sit as small interns in front of their parent's desk (up to 3 shown, then `+N`). When they finish they bow in a graduation cap and hop out.
 
 **Walking:**
-- Everyone walks on an A* grid around furniture and around each other; nobody walks through anybody. Walks use four directions (side, away from you, towards you), and draw order follows the feet.
+- Everyone walks on an A* grid around furniture and around each other; nobody walks through anybody. Speeds are in sprite px per ms times S (people 0.05, dino 0.022, calf 0.025, toddler and tortoise 0.015), close to what each walk cycle's steps cover, so feet don't skate at any zoom. Walks use four directions (side, away from you, towards you), and draw order follows the feet.
 - When the strip is resized, everyone reappears at their place in the new room.
 
 **The cast and the scenes:**
@@ -198,7 +198,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Light:** sprites can't be relit. Light is translucent shapes and gradients laid over the scene, so keep it subtle.
 - **Hard rule:** nobody overlaps. Use goal deconfliction, wait-and-retry, and animals moving out of a doorway after two waits. There is no straight-line fallback through people.
 - **Language:** all character text is Turkish (`talk.js`, `pokes.js`). UI text is in `strings.js`, with `LANG = "tr"` (`en` is provided).
-- **Sizes:** the strip works from 170 to 520 px tall and from about 240 px wide. Under 210 px tall, or narrower than 420 px, the scale drops to S = 1: the status board becomes one line at the top right, and with a compact machine corner it carries the three machines' status dots. There are 4 desks minimum, more as agents join, paged when they do not fit.
+- **Sizes:** the strip works from 170 to 900 px tall and from about 240 px wide. From 420 px tall (and wide enough for the scene at that scale) it zooms to S = 4 (sprite files 1:2 on a 2x display). Under 210 px tall, or narrower than 420 px, the scale drops to S = 1: the status board becomes one line at the top right, and with a compact machine corner it carries the three machines' status dots. There are 4 desks minimum, more as agents join, paged when they do not fit.
 
 ## Done when
 
