@@ -35,7 +35,10 @@ import { planZones, minWidth, planLanes, baseInFront, baseBehind, DEPTH, PAD_Y }
 // Real weather in the windows. Off by default: it sends your IP address to ipapi.co for a
 // rough location, then asks Open-Meteo for the current conditions there.
 const WEATHER = false;
-const WALK_SPEED = 0.16; // px per ms
+// Walking speeds in sprite px per ms, times the scene scale (A.S): the same pace at every window size. Each is
+// about what its walk cycle's steps cover, so feet don't skate (they did at 2-4x this, worse in small windows).
+const pace = (v) => v * A.S;
+const WALK = 0.05, CAT_WALK = 0.022, PET_WALK = { mammoth: 0.025, baby: 0.015 }, TORTOISE_WALK = 0.015;
 // The lab's machines stand in the machine corner and act out their real state, read every 30 s
 // by a read-only probe in the lab repo (GPU use, loaded models, TAMGA reachable, backup window).
 // The machine corner is optional: it appears only on a computer where this probe script exists and has once
@@ -47,7 +50,6 @@ const TIME_MODES = ["auto", "morning", "day", "sunset", "night"];
 // Places in the world outside (art-src/world.png, fractions of the image): the lake creature's spot on the water,
 // where the pterosaur flock glides (left of the volcano's smoke). Both are far away, so drawn at half / 60 % scale.
 const WORLD = { lake: { x: 0.47, y: 0.665 }, flock: { x: 0.53, y: 0.27 } };
-const CAT_SPEED = 0.12;
 const NAP_AFTER = 10 * 60 * 1000;
 const ALARM_AFTER = 5 * 60 * 1000;
 const SWEAT_AFTER = 30 * 60 * 1000;
@@ -319,7 +321,7 @@ export default class Office extends View {
       if (this.started && at && whoLeaving) {
         this.leaving[k] = whoLeaving;
         this.say([{ ...T.partLine(whoLeaving), delay: 0 }], cx);
-        this.walk(`leave:${k}`, "door", door.x, door.y, WALK_SPEED, cx, this.posOf(at, Date.now()));
+        this.walk(`leave:${k}`, "door", door.x, door.y, pace(WALK), cx, this.posOf(at, Date.now()));
       }
       delete this.desk[k]; delete this.at[k]; delete this.idleSince[k]; delete this.blockedSince[k]; delete this.seen[k];
     }
@@ -524,7 +526,7 @@ export default class Office extends View {
       const others = this.others(k, now);
       const from = this.posOf(o, now);
       const pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: o.ex ?? o.gx, y: F.clampY(o.ey ?? o.gy) },
-        (Math.hypot(o.pts[o.pts.length - 1].x - o.pts[0].x, o.pts[o.pts.length - 1].y - o.pts[0].y) / Math.max(1, o.until - o.pts[0].t)) || WALK_SPEED,
+        (Math.hypot(o.pts[o.pts.length - 1].x - o.pts[0].x, o.pts[o.pts.length - 1].y - o.pts[0].y) / Math.max(1, o.until - o.pts[0].t)) || pace(WALK),
         now, others.movers, others.still);
       if (pts) { o.pts = pts; o.until = pts[pts.length - 1].t; o.armed = null; }
       else { o.pts = [{ x: from.x, y: from.y, t: now }]; o.until = 0; o.waitUntil = now + 1200; cx.timer.after(1250, (cx) => cx.notify()); }
@@ -1323,7 +1325,7 @@ export default class Office extends View {
       const bp = fetch ? (this.at.baby ? this.posOf(this.at.baby, now) : babyKid) : null;
       const goal = fetch ? { x: bp.x + 14 * g.S, y: bp.y, spot: "fetch-baby", face: -1 }
         : leaving ? { x: g.door.x, y: g.door.y, spot: "door" } : { ...spots[i], spot: "pizza" };
-      const at = this.walk(key, goal.spot, goal.x, goal.y, WALK_SPEED, cx, this.at[key] ? null : g.door);
+      const at = this.walk(key, goal.spot, goal.x, goal.y, pace(WALK), cx, this.at[key] ? null : g.door);
       const there = reached(at, now);
       if (!leaving && !there) allThere = false;
       if (mom && !leaving && there && !f.babyDown && babyKid) {
@@ -1913,7 +1915,7 @@ export default class Office extends View {
     if (!sc || sc.momAddr || !["cry", "pickup", "carry"].includes(sc.phase)) return [];
     const S = g.S;
     const goal = sc.phase === "carry" ? { spot: "door", x: g.door.x, y: g.door.y } : { spot: "baby", x: sc.bx + 16 * S, y: sc.by };
-    const at = this.walk("mom", goal.spot, goal.x, goal.y, WALK_SPEED, cx, g.door);
+    const at = this.walk("mom", goal.spot, goal.x, goal.y, pace(WALK), cx, g.door);
     const walking = now < at.until;
     const face = walking ? at.face : -1;
     const carrying = sc.phase === "carry" && A.ANIM["p-cakil-carry"];
@@ -1928,7 +1930,7 @@ export default class Office extends View {
     const c = this.critters[kind];
     if (!A.ANIM[`${kind}-walk`]) return null;
     if (c.x == null) { c.x = (kind === "baby" ? g.zones.xS - 30 * S : g.zones.xM - 20 * S); c.y = g.floorY + 6 * S; }
-    const speed = kind === "baby" ? 0.05 : 0.09;
+    const speed = pace(PET_WALK[kind] ?? PET_WALK.mammoth);
     const at = this.walk(kind, `${kind}-${c.since}`, c.x, c.y, speed, cx);
     const walking = Date.now() < at.until;
     if (!walking && c.face) at.face = c.face;
@@ -2145,7 +2147,7 @@ export default class Office extends View {
     const people = here.filter((a) => a.address !== outside).map((a) => {
       const p = place[a.address];
       const start = this.started ? g.door : null;
-      const at = this.walk(a.address, p.spot, p.x, p.y, WALK_SPEED, cx, start);
+      const at = this.walk(a.address, p.spot, p.x, p.y, pace(WALK), cx, start);
       // arrived = at the requested seat itself (not an alternate spot beside it), done walking, not waiting
       const arrived = reached(at, now);
       const seated = at.spot === "desk" && arrived;
@@ -2777,7 +2779,7 @@ export default class Office extends View {
     // Where it sweeps from: the mess itself on open floor, else the nearest open floor beside it (a puddle under the
     // grill, crumbs under a desk: furniture it cannot walk into). Reached when it stands within a few px of that.
     const reach = m ? this.cleanSpot(m) : null;
-    const at = m ? this.walk("tortoise", `mess-${m.id}`, reach.x, reach.y, 0.05, cx) : this.walk("tortoise", "dock", dock.x, dock.y, 0.05, cx);
+    const at = m ? this.walk("tortoise", `mess-${m.id}`, reach.x, reach.y, pace(TORTOISE_WALK), cx) : this.walk("tortoise", "dock", dock.x, dock.y, pace(TORTOISE_WALK), cx);
     const here = this.posOf(at, now);
     const arrived = m && now >= at.until && Math.hypot(here.x - reach.x, here.y - reach.y) < 6 * S;
     const walking = m ? !arrived : now < at.until || at.waitUntil;
@@ -3056,7 +3058,7 @@ export default class Office extends View {
           .child(div().absolute().size_full().children(this.intern(gr.name, -1, [cap])).map((e) => M.loop(e, "top", { from: 0, to: 2 * S, period: 900 })))
           .child(this.bubble(INTERN_H * S - A.h(gr.name) - 26, "#5b4a5e", INTERN_W).child("🎓 thx!")) }];
       }
-      const at = this.walk(`grad:${k}`, "door", g.door.x - (INTERN_W / 2) * S, g.door.y, WALK_SPEED, cx, { x: gr.x, y: gr.y });
+      const at = this.walk(`grad:${k}`, "door", g.door.x - (INTERN_W / 2) * S, g.door.y, pace(WALK), cx, { x: gr.x, y: gr.y });
       if (now >= at.until && at.until > 0 && !at.waitUntil) { delete this.grads[k]; delete this.at[`grad:${k}`]; return []; }
       return [{ y: at.cy + 0.1, el: box(at.x, at.y)
         .transition("left", { duration: at.dur, easing: "linear" }).transition("top", { duration: at.dur, easing: "linear" })
@@ -3102,7 +3104,7 @@ export default class Office extends View {
       this.leftAt[k] ??= now;
       // Walked every frame, so a walker that had to wait (busy doorway) tries again; given up after 90 s.
       const at0 = this.at[key];
-      const at = at0 ? this.walk(key, "door", g.door.x, g.door.y, WALK_SPEED, cx) : null;
+      const at = at0 ? this.walk(key, "door", g.door.x, g.door.y, pace(WALK), cx) : null;
       if (!at || (reached(at, now)) || now - this.leftAt[k] > 90000) {
         delete this.leaving[k]; delete this.at[key]; delete this.leftAt[k]; return [];
       }
@@ -3124,7 +3126,7 @@ export default class Office extends View {
     const goal = { x: g.deskRect(this.tabletDesk()).left + 22 * S, y: d.y + 9 * S }; // in front of the desk
     const stay = 2000, run = this.delivery;
     const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
-    const at = this.walk("courier-tablet", leaving ? "door" : "desk", (leaving ? g.door : goal).x, (leaving ? g.door : goal).y, WALK_SPEED, cx, g.door);
+    const at = this.walk("courier-tablet", leaving ? "door" : "desk", (leaving ? g.door : goal).x, (leaving ? g.door : goal).y, pace(WALK), cx, g.door);
     if (!leaving && run.arrivedAt == null && at.spot === "desk" && reached(at, now)) {
       run.arrivedAt = now;
       this.wakeAt("tablet-leave", now + stay, cx);
@@ -3150,7 +3152,7 @@ export default class Office extends View {
     // Clocks start only once he is really standing at the grill (a detour or a wait never cuts the visit short).
     const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
     const goal = leaving ? g.door : counter;
-    const at = this.walk("courier", leaving ? "door" : "counter", goal.x, goal.y, WALK_SPEED, cx, g.door);
+    const at = this.walk("courier", leaving ? "door" : "counter", goal.x, goal.y, pace(WALK), cx, g.door);
     if (!leaving && run.arrivedAt == null && at.spot === "counter" && reached(at, now)) {
       run.arrivedAt = now;
       this.wakeAt("courier-swap", now + stay / 2, cx);
@@ -3276,8 +3278,8 @@ export default class Office extends View {
     }
     const sc = this.babyScene;
     const licking = sc?.phase === "lick";
-    const at = licking ? this.walk("cat", `lick-${sc.start}`, sc.lx, sc.ly, CAT_SPEED, cx)
-      : this.walk("cat", spot, x, floorY, CAT_SPEED, cx, undefined, hop);
+    const at = licking ? this.walk("cat", `lick-${sc.start}`, sc.lx, sc.ly, pace(CAT_WALK), cx)
+      : this.walk("cat", spot, x, floorY, pace(CAT_WALK), cx, undefined, hop);
     if (licking && now >= at.until) at.face = sc.lface;
     at.deskI = onDesk ? c.desk : null;
     const walking = now < at.until;
@@ -3310,7 +3312,7 @@ export default class Office extends View {
     const dir = Math.sign(toI - prev.deskI);
     const start = this.posOf(prev, now);
     const pts = [{ x: start.x, y: start.y, t: now, top: true }];
-    const go = (x, y, ms, extra = {}) => { const p = pts[pts.length - 1]; pts.push({ x, y, t: p.t + (ms ?? Math.max(120, Math.abs(x - p.x) / CAT_SPEED)), top: true, ...extra }); };
+    const go = (x, y, ms, extra = {}) => { const p = pts[pts.length - 1]; pts.push({ x, y, t: p.t + (ms ?? Math.max(120, Math.abs(x - p.x) / pace(CAT_WALK))), top: true, ...extra }); };
     for (let i = prev.deskI; i !== toI; i += dir) {
       const n = i + dir;
       const edge = dir > 0 ? right(i) : left(i), land = dir > 0 ? left(n) : right(n);
