@@ -2,7 +2,7 @@
 """Stone-age office props: art-src/<src> -> assets/<name>.(png|webp), sizes merged into sizes.json.
 Usage: build_props.py            (all props whose source exists)"""
 import json, os, subprocess, tempfile, glob
-from pixfix import finish
+from pixfix import finish, fire_palette
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "assets")
@@ -97,15 +97,17 @@ PROPS = {
     "hearth": ("hearth.gif", "w", 42),
     "w-torch-off": ("walltorch-off.png", "w", 8),
     "w-torch-fx": ("torchflame.gif", "h", 16),   # the lit torch's flame (own art, 12 frames), drawn over w-torch-off above the light  # unlit by day: same width as the lit torch, so the same scale
+    # the machines stand in the school desks' projection (front parallel to the wall, depth up-right). Heights differ
+    # so the BODY is the same size in every state (smoke, flames, the bowl add to the box); offsets: MACHINE_SHIFT, main.js
     "m-tulpar-busy": ("m-tulpar-busy.gif", "h", 60),
     "m-tulpar-idle": ("m-tulpar-idle.gif", "h", 60),
     "m-tulpar-max": ("m-tulpar-max.gif", "h", 60),
-    "m-tulpar-drink": ("m-tulpar-drink.gif", "h", 60),
-    "m-tengri-busy": ("m-tengri-busy.gif", "h", 60),
+    "m-tulpar-drink": ("m-tulpar-drink.gif", "h", 65),
+    "m-tengri-busy": ("m-tengri-busy.gif", "h", 61),
     "m-tengri-idle": ("m-tengri-idle.gif", "h", 60),
-    "m-tengri-double": ("m-tengri-double.gif", "h", 60),
-    "m-tengri-overload": ("m-tengri-overload.gif", "h", 60),
-    "m-tamga-busy": ("m-tamga-busy.gif", "h", 56),
+    "m-tengri-double": ("m-tengri-double.gif", "h", 63),
+    "m-tengri-overload": ("m-tengri-overload.gif", "h", 68),
+    "m-tamga-busy": ("m-tamga-busy.gif", "h", 55),
     "m-tamga-idle": ("m-tamga-idle.gif", "h", 56),
     "m-tamga-alarm": ("m-tamga-alarm.gif", "h", 56),
     "m-tamga-ok": ("m-tamga-ok.gif", "h", 56),
@@ -148,7 +150,7 @@ def build(name, src, axis, px):
         outs = []
         for i, f in enumerate(fs):
             o = os.path.join(tmp, f"o-{i:03d}.png")
-            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}"); outs.append(o)
+            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", palette=fire_palette() if name.startswith("m-tengri") else None); outs.append(o)
         if delays:
             args = ["img2webp", "-loop", "0", "-lossless"]
             for o, d in zip(outs, delays): args += ["-d", str(d), o]

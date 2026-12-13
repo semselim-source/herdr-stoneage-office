@@ -46,6 +46,9 @@ const WALK = 0.05, CAT_WALK = 0.022, PET_WALK = { mammoth: 0.025, baby: 0.015 },
 // the social area takes its room. See RECIPE.md for the JSON it expects.
 const PULSE = "SAKRU-AI-LAB/scripts/lab-pulse.sh";
 const MACHINES = ["m-tulpar", "m-tengri", "m-tamga"];
+// states whose picture reaches beyond the machine's body (the drinking raptor and its bowl, flames and pebbles):
+// [x, y] in sprite px from the body's left foot to the picture's, so the machine never jumps between states
+const MACHINE_SHIFT = { "m-tulpar-drink": [-8, 5], "m-tengri-overload": [-6, 3] };
 const TIME_MODES = ["auto", "morning", "day", "sunset", "night"];
 // Places in the world outside (art-src/world.png, fractions of the image): the lake creature's spot on the water,
 // where the pterosaur flock glides (left of the volcano's smoke). Both are far away, so drawn at half / 60 % scale.
@@ -621,7 +624,7 @@ export default class Office extends View {
     const midY = lane3;                    // the corridor (walking only: nothing solid stands here)
     // Zones from constraints (layout.js): never past the strip's edges; desks paged when they cannot all fit.
     const cols = Math.max(deskCount, MIN_DESKS);
-    const widest = (m) => Math.max(...Object.keys(A.SIZE).filter((k) => k.startsWith(`${m}-`) && !k.endsWith("-l")).map((k) => A.SIZE[k][0])) * S;
+    const widest = (m) => Math.max(...Object.keys(A.SIZE).filter((k) => k.startsWith(`${m}-`) && !k.endsWith("-l") && !MACHINE_SHIFT[k]).map((k) => A.SIZE[k][0])) * S;
     const plan = planZones({ W, S, cols, machinesOn: this.machinesOn, unit: D2.unit, door: A.w("door"),
       hearth: A.SIZE["hearth"] ? A.w("hearth") : 0, plantPot: A.w("fig") * 0.45, couch: A.w("couch-lavender"),
       social: A.w("couch-lavender") + A.w("counter") + A.w("cooler") + A.w("cattree") + (A.SIZE["t-dinonest"] ? A.w("t-dinonest") : 0) + 40 * S,
@@ -698,7 +701,8 @@ export default class Office extends View {
     if (this.machinesOn && !plan.machinesCompact) this.mkeys.forEach((m) => {
       const sw = Math.max(widest(m) * mScale, plan.labelW);
       // (rear lane, like the back desks: lane 3 stays a corridor)
-      place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), backY); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
+      // (the last row: against the back wall, parallel to it; the wall's windows and pictures keep clear, room())
+      place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), wallBase + (DEPTH.machine + 2) * S); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
     });
     // The classroom (only with machines added to Herdr): school desks in two rows of up to three in front of the
     // machine corner, the front row first, the back row a step to the right (the room's slight angle). The people
@@ -713,7 +717,8 @@ export default class Office extends View {
       });
     }
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
-    if (!compact && A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
+    // (not with the machine corner: the machines stand against that wall now, the palm would hide the last one)
+    if (!compact && A.SIZE["palm"] && !(this.machinesOn && !plan.machinesCompact)) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
     return {
       P, S, floorY, backY, midY, wallBottom, wallBase, lanes: L.lanes, corridor: L.corridor, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
       deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, classroom, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
@@ -2304,7 +2309,9 @@ export default class Office extends View {
     const clockX = zoneX - A.w("clock-cat") - 16;
     // (a nest beside the portrait sits in the portrait's own slot gap; only a free-standing nest reserves wall)
     const nestBusy = g.at.birdnest != null && !g.nestByPortrait ? [[g.at.birdnest - 14, g.at.birdnest + A.w("w-birdnest") + 14]] : [];
-    const busy = [...nestBusy, [g.doorX - 14, g.doorX + A.w("door") + (g.at.hearth != null ? A.w("hearth") + 4 * S + 14 : g.at.umbrellas == null ? 14 : A.w("umbrellas") + 6 * S + 14)], [clockX - 14, zoneX + 164 + (A.SIZE["w-tally"] ? A.w("w-tally") + 10 : 0)]];
+    // (machines stand against the wall: nothing hangs behind them)
+    const machinesWall = g.machinesCompact ? [] : (this.mkeys ?? []).filter((m) => g.mSlot?.[m]).map((m) => [g.mSlot[m].x - 14, g.mSlot[m].x + g.mSlot[m].w + 14]);
+    const busy = [...nestBusy, ...machinesWall, [g.doorX - 14, g.doorX + A.w("door") + (g.at.hearth != null ? A.w("hearth") + 4 * S + 14 : g.at.umbrellas == null ? 14 : A.w("umbrellas") + 6 * S + 14)], [clockX - 14, zoneX + 164 + (A.SIZE["w-tally"] ? A.w("w-tally") + 10 : 0)]];
     const furniture = [...WALL_FURNITURE];
     const base = g.wallBase + 2 * S;
     let pictures = 0, windows = 0;
@@ -2448,10 +2455,11 @@ export default class Office extends View {
       if (m === "m-tengri") name = this.tengriMood(st, name);
       const label = slot(m).label;
       const k = g.mScale ?? 1, mw = A.w(name) * k, mh = A.h(name) * k;
+      const [sx, sy] = MACHINE_SHIFT[name] ?? [0, 0];
       const back = f < g.floorY - 4 * S; // back-row machines: label above, so the front one never hides it
       return [
         // offline: greyed out; unknown (probe silent or unreadable): half-faded, caption says so
-        { y: f, el: A.still(name, x, f, S * k).when(!st.up, (el) => el.opacity(0.35)).when(st.up && !st.known, (el) => el.opacity(0.6)) },
+        { y: f, el: A.still(name, x + sx * S * k, f + sy * S * k, S * k).when(!st.up, (el) => el.opacity(0.35)).when(st.up && !st.known, (el) => el.opacity(0.6)) },
         ...(st.up ? this.heatFx(this.heat[m]?.heat, x, f, mw, mh, S) : []),
         // click the machine: its card (machineCard); a second click, or a click on the card, closes it
         { ui: true, y: f + 0.02, el: div().id(`mcard-hit-${m}`).absolute().left(Math.round(x)).top(Math.round(f - mh)).w(Math.round(mw)).h(Math.round(mh))
@@ -2641,7 +2649,7 @@ export default class Office extends View {
       const st = this.mstate?.["m-tengri"]?.level ?? "unknown";
       const k = { offline: 0, unknown: 0.5, idle: 0.7, active: 1.1, high: 1.6, warning: 1.8 }[st] ?? 0.7;
       const ks = g.mScale ?? 1, w = A.w("m-tengri-idle") * ks, h = A.h("m-tengri-idle") * ks;
-      if (k > 0) out.push({ x: kx + w * 0.42, y: g.base["m-tengri"] - h * 0.22, floor: g.base["m-tengri"] + 3 * S, r: 18 * S, k });
+      if (k > 0) out.push({ x: kx + w * 0.38, y: g.base["m-tengri"] - h * 0.2, floor: g.base["m-tengri"] + 3 * S, r: 18 * S, k });
     }
     return out;
   }
@@ -3200,7 +3208,7 @@ export default class Office extends View {
     slots.forEach((c, i) => {
       const dx = c.x + 12 * S;
       out.push({ y: c.y, el: A.still("t-schooldesk", dx, c.y) });
-      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still("t-laptop", dx + 5 * S, c.y - 19 * S) });
+      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still(A.SIZE["t-laptop-side"] ? "t-laptop-side" : "t-laptop", dx + 6 * S, c.y - 17 * S) });
       else out.push({ y: c.y - 0.05, el: A.still(seat, c.x + 10 * S - A.w(seat) / 2, c.y) });
     });
     const extra = shells.length - Object.keys(this.classSeat).length;

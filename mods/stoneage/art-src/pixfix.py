@@ -23,7 +23,16 @@ def make_palette():
             "+append", "-alpha", "off", "-colors", str(COLORS), "-unique-colors", PALETTE]
     run(*args)
 
-def finish(src, out, tw, th, crop=None, mirror=False):
+def fire_palette():
+    """The shared palette with warm flame yellows in place of its lime greens (a big fire came out lime): palette-fire.png."""
+    dst = os.path.join(HERE, "palette-fire.png")
+    if not os.path.exists(dst):
+        if not os.path.exists(PALETTE): make_palette()
+        run("magick", PALETTE, "-fill", "#ffc832", "-fuzz", "12%", "-opaque", "#cdd023",
+            "(", "xc:#ffd84a", "xc:#ffe98a", "xc:#ffb020", "+append", ")", "+append", dst)
+    return dst
+
+def finish(src, out, tw, th, crop=None, mirror=False, palette=None):
     """src frame -> out (tw*SCALE x th*SCALE file px) on the shared grid and palette."""
     if not os.path.exists(PALETTE): make_palette()
     gw, gh = max(1, tw * SCALE // GRID), max(1, th * SCALE // GRID)
@@ -32,7 +41,7 @@ def finish(src, out, tw, th, crop=None, mirror=False):
     if mirror: cmd += ["-flop"]
     cmd += ["-filter", "box", "-resize", f"{gw}x{gh}!", "-channel", "A", "-threshold", "50%", "+channel",
             "(", "+clone", "-alpha", "extract", ")",
-            "(", "-clone", "0", "-alpha", "off", "-dither", "None", "-remap", PALETTE, ")",
+            "(", "-clone", "0", "-alpha", "off", "-dither", "None", "-remap", palette or PALETTE, ")",
             "-delete", "0", "+swap", "-compose", "copyopacity", "-composite",
             "-filter", "point", "-scale", f"{tw * SCALE}x{th * SCALE}!", out]
     run(*cmd)

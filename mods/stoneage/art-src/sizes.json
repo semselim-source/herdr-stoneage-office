@@ -265,27 +265,27 @@
    24
   ],
   "m-tulpar-busy": [
-   55,
+   58,
    60
   ],
   "m-tulpar-idle": [
-   55,
+   56,
    60
   ],
   "m-tengri-busy": [
    51,
-   60
+   61
   ],
   "m-tengri-idle": [
-   49,
+   50,
    60
   ],
   "m-tamga-busy": [
-   47,
-   56
+   52,
+   55
   ],
   "m-tamga-idle": [
-   47,
+   51,
    56
   ],
   "counter-half": [
@@ -333,19 +333,19 @@
    22
   ],
   "m-tulpar-max": [
-   56,
+   55,
    60
   ],
   "m-tulpar-drink": [
-   59,
-   60
+   64,
+   65
   ],
   "m-tamga-alarm": [
-   44,
+   51,
    56
   ],
   "m-tamga-ok": [
-   42,
+   52,
    56
   ],
   "w-tally": [
@@ -353,12 +353,12 @@
    33
   ],
   "m-tengri-double": [
-   56,
-   60
+   52,
+   63
   ],
   "m-tengri-overload": [
-   60,
-   60
+   62,
+   68
   ],
   "t-tablet": [
    14,

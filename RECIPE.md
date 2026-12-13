@@ -37,7 +37,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - TENGRI, a domed kiln with a face;
   - TAMGA, a tablet archive with an owl-like keeper.
 
-  The three stand side by side on the rear lane, each with a stone tablet caption above it. A tall palm in a stone pot stands in the corner behind them.
+  The three stand side by side in the last row, against the back wall, each with a stone tablet caption above it. They are drawn in the school desks' projection: the front flat to the viewer and parallel to the wall, the depth running back up-right at 45 degrees. The wall's windows and pictures keep clear of them. The body is the same size in every state; pictures that reach beyond it (the drinking raptor, the overload flames) are offset by `MACHINE_SHIFT` in `main.js`. Without a machine corner a tall palm in a stone pot stands there instead.
 
 **Depth lanes** (`layout.js` `planLanes`): five equally spaced reference lines from the wall to the front row, computed from the floor's depth (at 320 px: y = 209, 229, 250, 270, 290). 1 wall-side objects; 2 rear desks, couch, machines; 3 the walking corridor, which no solid footprint may reach into (bases are clamped from the real footprint depths in `layout.js` `DEPTH`); 4 social (the grill); 5 front desks. On a shallow floor lane 1 moves nearer the wall so the lanes still span 40 sprite px. They are references, not tracks: walkers move freely over the whole floor, diagonals included.
 
@@ -118,7 +118,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 
 **Machine corner** (optional, see Watch out): each machine acts out its real state, read every 30 s.
 - Without the probe: the machines added to Herdr (`machines()`, ssh) take the three sprites in order, named after them. `ready` → active while any terminal runs there, else idle; `loading` → unknown; `unavailable` → offline. The tablet reads "n terminal"; the card says connected or not and counts agents and shells. With the probe, a Herdr machine of the same name adds those two lines to its card.
-- **Classroom** (only while machines are added to Herdr): school desks (`t-schooldesk`, drawn by `art-src/schooldesk.sh`, long side running back into the room) in two rows of up to three in front of the machine zone, front row first, the back row 15 sprite px behind it and a step to the right (it may reach into the corridor there: nobody passes the room's right end). Each plain shell on a Herdr machine (a terminal there that is not an agent) gets the lowest free desk, never swapped, and a cast member not yet in the class: they walk in through the door, sit at the desk's left on their own stool and type (`typeside`) on a laptop; a click peeks at the terminal; when the shell closes they walk out. Empty desks show a stool; more shells than desks: `+n`. Agents on those machines sit at the big desks.
+- **Classroom** (only while machines are added to Herdr): school desks (`t-schooldesk`, drawn by `art-src/schooldesk.sh`, long side running back into the room) in two rows of up to three in front of the machine zone, front row first, the back row 15 sprite px behind it and a step to the right (it may reach into the corridor there: nobody passes the room's right end). Each plain shell on a Herdr machine (a terminal there that is not an agent) gets the lowest free desk, never swapped, and a cast member not yet in the class: they walk in through the door, sit at the desk's left on their own stool and type (`typeside`) on a laptop turned towards them (`t-laptop-side`, same script); a click peeks at the terminal; when the shell closes they walk out. Empty desks show a stool; more shells than desks: `+n`. Agents on those machines sit at the big desks.
 - GPU machines: idle / active / high load (GPU ≥ 80 % or VRAM ≥ 90 %) / warning (VRAM ≥ 97 %) / offline (greyed) / unknown (half-faded, "bilinmiyor").
 - TAMGA: backup running / OK / failed / unknown.
 - The caption tablet shows the reading in the state colour, with one pip per loaded model.
@@ -168,7 +168,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Views:** `View`, `div`, `image`, `PathBuilder`, `Background` (for linear-gradient light) from `gpui-kit`.
 - **Art:** all original, generated for this office.
   - The pipeline is in `mods/stoneage/art-src/`: `build.py` for characters, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
-  - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha.
+  - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha. The kiln uses `palette-fire.png` (made on first use): the same palette with warm flame yellows in place of its lime.
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
