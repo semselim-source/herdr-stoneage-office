@@ -217,5 +217,15 @@ const mk = () => new Floor(800, 100, 300, 6, 22, 10);
   ok(p90 < 2 + 1, `a 2 ms frame limit holds for the whole plan (p90 ${p90.toFixed(2)} ms, worst ${worst.toFixed(2)} ms)`);
   console.log(`frame-limited plan: p90 ${p90.toFixed(2)} ms, worst ${worst.toFixed(2)} ms`);
 }
+{ // the extra time is shared: many walkers asking for 40 ms more in one frame stay inside the frame's own + extra time
+  const H = new Floor(1800, 100, 300, 6, 22, 10);
+  H.search = () => { const t = performance.now(); while (performance.now() <= H.deadline) if (performance.now() - t > 500) break; H.cut = true; return null; };
+  H.frame(16000, 12, 26);
+  const t = performance.now();
+  for (let k = 0; k < 6; k++) H.plan({ x: 10, y: 200 }, { x: 1790, y: 200 }, 0.05, 0, [], [], 40);
+  const d = performance.now() - t;
+  ok(d < 12 + 26 + 8, `six long walks in one frame share 38 ms (took ${d.toFixed(1)} ms)`);
+  ok(H.fail === "busy" && !H.timeCut, "a walker with no time left is told to try again, not counted as cut");
+}
 console.log(fails ? `${fails} failures` : "nav ok");
 process.exit(fails ? 1 : 0);

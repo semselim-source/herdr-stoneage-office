@@ -36,9 +36,9 @@ import { planZones, minWidth, planLanes, baseInFront, baseBehind, DEPTH, PAD_Y }
 // rough location, then asks Open-Meteo for the current conditions there.
 const WEATHER = false;
 // Walking speeds in sprite px per ms, times the scene scale (A.S): the same pace at every window size. Each is
-// about what its walk cycle's steps cover, so feet don't skate (they did at 2-4x this, worse in small windows).
+// what its walk cycle's planted foot covers (art-src/walksheet.py and, for four legs, quadwalk.py: travel per frame / frame time), so feet don't skate.
 const pace = (v) => v * A.S;
-const WALK = 0.05, CAT_WALK = 0.022, PET_WALK = { mammoth: 0.025, baby: 0.015 }, TORTOISE_WALK = 0.015;
+const WALK = 0.042, CAT_WALK = 0.0219, PET_WALK = { mammoth: 0.0167, baby: 0.0096 }, TORTOISE_WALK = 0.0107;
 // The lab's machines stand in the machine corner and act out their real state, read every 30 s
 // by a read-only probe in the lab repo (GPU use, loaded models, TAMGA reachable, backup window).
 // The machine corner is optional: it appears only on a computer where this probe script exists and has once
@@ -687,7 +687,7 @@ export default class Office extends View {
     const ringLeft = jarX - 62 * S;
     // (and a step clear of the last desk on the left)
     // lane 4 (social), moved forward as far as its footprint needs to leave the corridor clear
-    place("counter", Math.round(Math.max(xS + 14 * S, Math.min(xS + sw * 0.16, ringLeft - A.w("counter") - 6 * S))), baseInFront(L, lane4, DEPTH.counter, S));
+    place("counter", Math.round(Math.max(xS + 14 * S, Math.min(Math.max(xS + sw * 0.16, couchEnd - 4 * S), ringLeft - A.w("counter") - 6 * S))), baseInFront(L, lane4, DEPTH.counter, S));
 
     if (this.portraitAt != null) place("birdnest", this.portraitAt + 102, 12 + A.h("w-birdnest"));
     else place("birdnest", Math.round(xS + sw * 0.40), wallBottom - 8 * S);
@@ -1434,7 +1434,7 @@ export default class Office extends View {
     // interaction anchors: desk seats, couch seats, the jar, the grill, the door
     const anchor = (x, y, label) => { els.push(box(x - 3, y - 3, 6, 6).bg("#ffd84a")); els.push(tag(x + 4, y - 4, label, "#ffd84a")); };
     for (const i of g.deskIdx) { const p = g.seat(i); anchor(p.x, p.y, `seat ${i + 1}`); }
-    if (g.at.couch != null) [0.34, 0.68].forEach((f, k) => anchor(g.couchX + A.w("couch-lavender") * f, g.base.couch - 7 * S, `couch ${k + 1}`));
+    if (g.at.couch != null) [0.34, 0.64].forEach((f, k) => anchor(g.couchX + A.w("couch-lavender") * f, g.base.couch - 7 * S, `couch ${k + 1}`));
     if (g.at.cooler != null) anchor(g.coolerX + A.w("cooler") / 2, g.base.cooler, "jar");
     if (g.at.counter != null) anchor(g.zoneX + A.w("counter") / 2, g.base.counter, "grill");
     anchor(g.door.x, g.door.y, "door");
@@ -2109,9 +2109,9 @@ export default class Office extends View {
     const playing = new Set(game ? [...game.players, game.loser].filter(Boolean) : []);
     const chatters = idle.filter((a) => !nappers.includes(a) && !playing.has(a.address));
     const place = {};
-    // two places on the couch (3/4 view): on its seat cushion, whose front edge is ~20 sprite px above the couch's
-    // feet, between the log armrests (34 % and 68 % of its width)
-    nappers.forEach((a, k) => { place[a.address] = { spot: "couch", x: g.couchX + A.w("couch-lavender") * (k ? 0.68 : 0.34), y: g.base.couch - 7 * S, face: 1 }; }); // walk goal inside the couch footprint; drawn COUCH_LIFT higher
+    // two places on the couch (parallel to the wall): on its seat, ~15 sprite px above the couch's feet, between the
+    // log armrests (34 % and 64 % of its width)
+    nappers.forEach((a, k) => { place[a.address] = { spot: "couch", x: g.couchX + A.w("couch-lavender") * (k ? 0.64 : 0.34), y: g.base.couch - 7 * S, face: 1 }; }); // walk goal inside the couch footprint; drawn COUCH_LIFT higher
     // A ring around the jar (chat) or behind the grill (feast): spots on an ellipse, spread in depth, everyone
     // facing the middle; the nav rules still keep them apart.
     const ringC = pizzaHere ? { x: g.zoneX + A.w("counter") / 2, y: g.base.counter, front: false }
@@ -3337,8 +3337,8 @@ export default class Office extends View {
     if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${["cheer", "help"].includes(pf.anim) ? "" : side}`])
       doing = ["cheer", "help"].includes(pf.anim) ? pf.anim : `${pf.anim}${side}`;
     // Typing is a seated pose: up on the chair's seat, feet dangling.
-    // On the couch (3/4 view) they sit up on its seat cushion, COUCH_LIFT above the walk spot by its front.
-    const COUCH_LIFT = 13;
+    // On the couch (parallel to the wall) they sit up on its seat, COUCH_LIFT above the walk spot by its front.
+    const COUCH_LIFT = 8;
     const lift = doing === "type" ? A.CHAIR.rise * S : napping && !walking ? COUCH_LIFT * S : 0;
     let body = A.actor(who, doing);
     if (lift) body = div().absolute().left(0).top(-lift).size_full().child(body);

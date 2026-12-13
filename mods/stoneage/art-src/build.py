@@ -12,6 +12,13 @@ NAP = 44           # napping on the couch (sitting, head nodding)
 SEATED = 46        # a person seated on the fur-cushion seat (3/4 side view), seat included
 SEAT_RISE = 12     # CHAIR.rise in art.js: a seated person's anchor is this far above the floor
 
+# Height in art px of each person in the art their other loops (drink, type, help, ...) were drawn at: sets those loops'
+# scale. The walk sheets are drawn larger, so every walk loop is scaled to its own height below instead.
+ART_H = {"sef": 342, "kodcu": 345, "yerli": 336, "kaya": 351, "cakil": 343, "courier": 361}
+WALK_H = {"walk": 50, "walkup": 50, "walkdown": 50, "carry": 50, "drag": 49, "tablet": 50}
+WALK_H_OWN = {("cakil", "carry"): 51, ("courier", "walkdown"): 49, ("courier", "walkup"): 49, ("courier", "carry"): 51,
+              ("yerli", "walkdown"): 49, ("yerli", "walkup"): 49}
+
 def run(*a):
     return subprocess.run(a, check=True, capture_output=True, text=True).stdout
 
@@ -33,12 +40,13 @@ def union_bbox(fs):
         x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + w), max(y1, y + h)
     return x0, y0, x1 - x0, y1 - y0
 
-def anim(who, doing, factor, sits=False, mirror=False, src=None):
+def anim(who, doing, factor, sits=False, mirror=False, src=None, px=None):
     gif = os.path.join(HERE, src or f"{who}-{doing}.gif")
     name = f"p-{who}-{doing}" + ("-l" if mirror else "")
     with tempfile.TemporaryDirectory() as tmp:
         fs, delays = frames(gif, tmp)
         x, y, w, h = union_bbox(fs)
+        if px: factor = px * SCALE / h
         tw = max(1, round(w * factor / SCALE)); th = max(1, round(h * factor / SCALE))
         outs = []
         for i, f in enumerate(fs):
@@ -72,15 +80,12 @@ def main():
     for who in ("sef", "kodcu", "yerli", "kaya", "cakil", "courier"):
         if not os.path.exists(os.path.join(HERE, f"{who}-walk.gif")):
             print("skip (no walk yet):", who); continue
-        # Scale so the standing walk is STAND sprite px tall.
-        with tempfile.TemporaryDirectory() as tmp:
-            fs, _ = frames(os.path.join(HERE, f"{who}-walk.gif"), tmp)
-            _, _, _, h = union_bbox(fs)
-        factor = STAND * SCALE / h
+        factor = STAND * SCALE / ART_H[who]
+        px = lambda doing: WALK_H_OWN.get((who, doing), WALK_H.get(doing))
         for doing in ("walk", "drink", "eat", "carry") if who != "courier" else ("walk", "carry", "drag", "tablet"):
             if not os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")): continue
             for m in (False, True):
-                n, v = anim(who, doing, factor, mirror=m); animd[n] = v
+                n, v = anim(who, doing, factor, mirror=m, px=px(doing)); animd[n] = v
         # 2.5D views: seated side-profile typing (mirrored for desks facing the other way), walking away / toward us.
         for doing in ("typeside",):
             src = os.path.join(HERE, f"{who}-{doing}.gif")
@@ -94,7 +99,7 @@ def main():
                     n, v = anim(who, doing, f2, mirror=m); animd[n] = v
         for doing in ("walkup", "walkdown"):
             if os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")):
-                n, v = anim(who, doing, factor); animd[n] = v
+                n, v = anim(who, doing, factor, px=px(doing)); animd[n] = v
         for doing in ("type", "help", "cheer", "nap") if who != "courier" else ():
             f3 = factor
             if doing == "nap":

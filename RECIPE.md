@@ -29,7 +29,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - each desk has a stone monitor and keyboard, a fur stool, a patterned rug, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`;
   - zone widths come from `layout.js` (`planZones`): real sprite widths, minimum and preferred widths per zone, desks paged when they do not fit (`◀ masa 1/2 ▶`).
 - **Social (gets what is left; it runs to the right wall when there is no machine corner):**
-  - a log couch with fur cushions against the back wall;
+  - a log couch with fur cushions, parallel to the back wall and right against it;
   - a painted water jar on a tiger rug, and the stone cat tower with an egg in its nest, each standing in a patch of window daylight (the patches follow the windows); the baby dino's nest on the tower's right;
   - the grill on wheels at the front left, in front of the corridor and clear of the jar's chat ring (no one can stand hidden behind it).
 - **Machines (optional, see Watch out):**
@@ -75,7 +75,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Sub-agents** sit as small interns in front of their parent's desk (up to 3 shown, then `+N`). When they finish they bow in a graduation cap and hop out.
 
 **Walking:**
-- Everyone walks on an A* grid around furniture and around each other; nobody walks through anybody. Speeds are in sprite px per ms times S (people 0.05, dino 0.022, calf 0.025, toddler and tortoise 0.015), close to what each walk cycle's steps cover, so feet don't skate at any zoom. Walks use four directions (side, away from you, towards you), and draw order follows the feet.
+- Everyone walks on an A* grid around furniture and around each other; nobody walks through anybody. Speeds are in sprite px per ms times S (people 0.042, dino 0.0219, calf 0.0167, tortoise 0.0107, toddler 0.0096): exactly what the planted foot travels back per ms in each walk cycle, so feet stay put on the floor at any zoom. Change a cycle's frame time or stride and its speed has to follow. People alternate both legs over 8 frames; the four-legged ones lift one foot after the other (hind, front, other hind, other front) over 10. Walks use four directions (side, away from you, towards you), and draw order follows the feet.
 - When the strip is resized, everyone reappears at their place in the new room.
 
 **The cast and the scenes:**
@@ -169,6 +169,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Art:** all original, generated for this office.
   - The pipeline is in `mods/stoneage/art-src/`: `build.py` for characters, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
   - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha. The kiln uses `palette-fire.png` (made on first use): the same palette with warm flame yellows in place of its lime.
+  - Walk cycles: `walk_guide.py` draws pose guides for an image generator, `walksheet.py` cuts the generated 4 × 2 sheets into loops on one ground line. The side walks of the dino, calf, tortoise and toddler are put together by `quadwalk.py` from three drawn parts (body without legs, hind leg, front leg); it prints the matching walking speeds.
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
@@ -191,7 +192,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - Never call `cx.notify()` during render; schedule a redraw with `wakeAt(key, time, cx)`, which keeps one live timer per key.
   - gpui `loop` is a round trip with a period of at least 100 ms, so it can't move things one way. One-way travel (bird laps, runners) is a new element per pass with a linear `transition`.
   - Keep render fast; it measured 2.2–2.8 ms on average here (4–24 desks). Geometry and the collision grid are cached by their inputs.
-  - A plan cut short by time is "busy", not "no way": that walker gets more planning time on its next tries (up to 40 ms), and only repeated cuts count as a failure.
+  - A plan cut short by time is "busy", not "no way": that walker gets more planning time on its next tries (up to 40 ms), and only repeated cuts count as a failure. The extra time is shared by all walkers in a render (`Floor.frame`, 26 ms): Herdr cuts a render off at about 60 ms ("interrupted") and the scene would stand still.
   - Herdr's script engine runs this code far slower than node (a walk across the room plans in 7–10 ms in the app, 0.2 ms in node). Set time budgets from in-app measurements; a budget tuned in node starves every long walk.
   - Lay out nothing until `on_size_change` has reported the strip's real size. Laying out for a default size first puts people on the wall for a frame.
   - The bird's nest is placed from the portrait's wall slot, which is only known after the wall is drawn. When that slot moves, redraw once.

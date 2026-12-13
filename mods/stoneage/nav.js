@@ -51,6 +51,7 @@ export class Floor {
     this.props = []; // real footprints, for contact shadows: { x, w, base, depth }
     this.budget = 16000; // A* expansions left for this frame, shared by every walker that plans in it
     this.msLeft = Infinity; // and planning TIME left in this frame (ms actually spent planning); see frame()
+    this.extraLeft = Infinity; // extra time (plan()'s extraMs) still to hand out in this frame, over all walkers
     this.deadline = Infinity; // (set by plan(): now + msLeft, for the search running now)
   }
 
@@ -59,9 +60,13 @@ export class Floor {
   // before a walker gets its turn (a wall-clock deadline from the frame's start starved every walker planned late
   // in the render: the courier, the cat, the tortoise). A search that runs out returns null; the walker waits a
   // moment and tries again (bounded work: a goal that cannot be reached right now must not eat the frame).
-  frame(expansions = 16000, ms = 4) {
+  // `extra`: the most extra time (plan()'s extraMs) all walkers together may use in it. Without this cap two long walks
+  // planned in one render took 30 ms more EACH, Herdr cut the render off ("interrupted", at about 60 ms), and the next
+  // render started the same two searches again: the scene stood still until somebody gave up.
+  frame(expansions = 16000, ms = 4, extra = 26) {
     this.budget = expansions;
     this.msLeft = ms;
+    this.extraLeft = extra;
     this.plans = 0; // searches started in this frame
   }
 
@@ -126,15 +131,16 @@ export class Floor {
     const now = () => globalThis.performance?.now() ?? Date.now();
     this.plans = (this.plans ?? 0) + 1;
     this.fail = null; this.timeCut = false;
-    if ((this.msLeft <= 0 && extraMs <= 0) || this.budget <= 0) { this.fail = "busy"; return null; }
+    const extra = Math.max(0, Math.min(extraMs, this.extraLeft)), own = Math.max(0, this.msLeft);
+    if ((own <= 0 && extra <= 0) || this.budget <= 0) { this.fail = "busy"; return null; }
     const start = now();
-    this.deadline = start + Math.max(0, this.msLeft) + extraMs;
+    this.deadline = start + own + extra;
     try {
       const out = this.search(from, to, speed, t0, movers, still);
       // cut short by time or by the frame's shared steps: "busy" — try again (with more time), not "no way"
       if (!out && this.cut) { this.fail = "busy"; this.timeCut = true; }
       return out;
-    } finally { this.msLeft -= now() - start; this.deadline = Infinity; this.cut = false; }
+    } finally { const ms = now() - start; this.msLeft -= ms; this.extraLeft -= Math.max(0, ms - own); this.deadline = Infinity; this.cut = false; }
   }
 
   // Whether a point is free of furniture (`own` footprints allowed) and of the people in `still`.
