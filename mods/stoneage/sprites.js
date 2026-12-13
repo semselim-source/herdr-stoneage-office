@@ -111,6 +111,7 @@ export const SIZE = {
   "desk-ang-a": [36, 45],
   "desk-ang-b": [36, 39],
   "t-seat": [25, 34],
+  "t-schooldesk": [25, 32],
   "w-birdnest": [34, 40],
   "t-dinonest": [34, 19],
   "t-tortoisehome": [54, 35],

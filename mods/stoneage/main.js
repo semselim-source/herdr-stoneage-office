@@ -587,6 +587,8 @@ export default class Office extends View {
     if (A.SIZE["palm"]) prop("plantS", A.w("palm") * 0.4, DEPTH.plantS * S);
     prop("umbrellas", A.w("umbrellas"), DEPTH.umbrellas * S);
     if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), DEPTH.hearth * S);
+    // the classroom: each school desk with its seat (the seat is a goal inside it, so it is reserved like a desk's)
+    for (const c of g.classroom ?? []) put(c.x + 2 * S, 38 * S, c.y, 9 * S);
     if (this.machinesOn) for (const m of this.mkeys ?? []) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), DEPTH.machine * S);
     for (const a of here) {
       const n = Math.min(3, descendants(all, a.address).length);
@@ -698,11 +700,23 @@ export default class Office extends View {
       // (rear lane, like the back desks: lane 3 stays a corridor)
       place(m, Math.round(mx + (sw - widest(m) * mScale) / 2), backY); mSlot[m] = { x: mx, w: sw }; mx += sw + mGap;
     });
+    // The classroom (only with machines added to Herdr): school desks in two rows of up to three in front of the
+    // machine corner, the front row first, the back row a step to the right (the room's slight angle). The people
+    // of plain shells on those machines sit here with a laptop (classroom()).
+    const classroom = [];
+    if ((this.hosts ?? []).length && !compact) {
+      const unit = 40 * S, gapC = 6 * S, x0c = xM + plan.margin, x1c = W - plan.margin - 4 * S;
+      const n = Math.max(0, Math.min(3, Math.floor((x1c - x0c - 8 * S + gapC) / (unit + gapC))));
+      // (the back row reaches into the corridor here: at the room's right end nobody needs to pass through)
+      [floorY, floorY - 15 * S].forEach((y, r) => {
+        for (let k = 0; k < n; k++) classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y });
+      });
+    }
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
     if (!compact && A.SIZE["palm"]) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
     return {
       P, S, floorY, backY, midY, wallBottom, wallBase, lanes: L.lanes, corridor: L.corridor, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
-      deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
+      deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, classroom, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
       deskCenter: (i) => deskPos(i).x + unitW / 2,
       zones: { xA, xS, xM }, nestByPortrait: this.portraitAt != null,
       zoneX: at.counter, coolerX: at.cooler, couchX: at.couch, doorX: at.door, start: 0, end: W,
@@ -2000,7 +2014,7 @@ export default class Office extends View {
     // Geometry and the collision grid only change with the strip's size, the desk count / page, the machine corner,
     // the portrait's place and the interns at each desk: rebuilt when one of those changes, reused otherwise (they
     // were ~25 % of a render). The grid's per-frame A* budget is reset every render.
-    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.mkeys.join("+"), this.deskPage ?? 0, this.portraitAt ?? "-",
+    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.mkeys.join("+"), (this.hosts ?? []).length ? "class" : "-", this.deskPage ?? 0, this.portraitAt ?? "-",
       (this.windowRects ?? []).map((r) => r.x).join(",")].join("|");
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
@@ -2195,6 +2209,7 @@ export default class Office extends View {
       ...here.flatMap((a) => this.interns(a, descendants(all, a.address), g).map((el) => ({ y: g.deskPos(this.desk[a.address]).y + 3 * S, el }))),
       ...this.graduates(g, now, cx),
       ...this.leavers(g, now, cx),
+      ...this.classroom(g, now, cx),
       this.kitty(g, cx),
       ...["baby", "mammoth"].filter((k) => k !== "baby" || this.babyHere()).map((k) => this.critter(k, g, cx)).filter(Boolean),
       ...this.visitorMom(g, now, cx),
@@ -2445,13 +2460,12 @@ export default class Office extends View {
         // a stone tablet above it (name / reading in its state colour), drawn in the label layer above the light
         { ui: true, y: f + 0.01, el: div().absolute().left(Math.round(g.mSlot[m]?.x ?? x)).top(back ? f - mh - 15 * S : f + 1 * S).w(Math.round(g.mSlot[m]?.w ?? mw)).flex().justify_center()
           .child(U.tablet(label, S >= 2 && (g.mSlot[m]?.w ?? 0) >= 86 ? st.info : "", st.level, st.known ? st.models ?? 0 : 0, st.known && st.gpu != null ? st.gpu / 100 : null)) },
-        ...this.hostShells(slot(m), x, f, S),
       ];
     });
   }
 
   // Machines added to Herdr (ssh, `hc machine add`): connection state, and what runs there: agents (they sit at
-  // desks like everyone else) and plain shells (operators at the machine's foot, hostShells).
+  // desks like everyone else) and plain shells (their people sit in the classroom, classroom()).
   herdrHosts(list, all) {
     let ms = [];
     try { ms = herdrMachines() ?? []; } catch { ms = []; }
@@ -2483,27 +2497,6 @@ export default class Office extends View {
       const level = host.state === "ready" ? (busy ? "active" : "idle") : host.state === "loading" ? "unknown" : "offline";
       return [key, { level, gpu: null, models: null, temp: null, vram: null }];
     }));
-  }
-
-  // Plain shells open on a Herdr machine: little operators on stools at the machine's foot, typing on a laptop
-  // (up to three, then "+n"). A click peeks at that terminal.
-  hostShells(slot, x, f, S) {
-    const sh = slot?.host?.state === "ready" ? slot.host.shells : [];
-    if (!sh.length) return [];
-    const shown = sh.slice(0, 3), seat = (INTERN_H - 9) * S, step = 12 * S, x0 = Math.round(x - 10 * S);
-    const els = shown.map((t, i) => {
-      const name = A.internOf(t.address), top = seat - A.h(name);
-      return { y: f + 0.005 + i * 0.001, el: div().id(`shell-${t.address}`).absolute().left(x0 + i * step).top(Math.round(f - INTERN_H * S))
-        .w(INTERN_W * S).h(INTERN_H * S).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address }))
-        .children([
-          A.still("t-stool", (INTERN_W * S - A.w("t-stool")) / 2, INTERN_H * S),
-          A.still(name, (INTERN_W * S - A.w(name)) / 2, seat).map((e) => M.loop(e, "top", { from: top, to: top - 1.5, period: 280 + i * 40 })),
-          A.still("t-laptop", INTERN_W * S - A.w("t-laptop") + 2 * S, seat + S),
-        ]) };
-    });
-    if (sh.length > shown.length) els.push({ ui: true, y: f + 0.01, el: div().absolute().left(x0 + 3 * step).top(Math.round(f - 14 * S))
-      .px(4).rounded(6).bg("#5b4a5e99").text_size(10).text_color("#fffaf0").child(`+${sh.length - shown.length}`) });
-    return els;
   }
 
   // The machine card: a stone tablet over the machine with what the probe knows (machinecard.js) and its last 30
@@ -3165,6 +3158,73 @@ export default class Office extends View {
     return A.still(name, face > 0 ? mid + 3 * S : mid - 3 * S - A.w(name), (A.BOX_H - 10) * S);
   }
 
+  // The classroom: one person per plain shell open on a Herdr machine (lowest free school desk, never swapped). They
+  // come in through the door, sit down and type on a laptop; when the shell closes they walk out again. A click on
+  // one peeks at that terminal. Empty desks keep their seat; more shells than desks: "+n" over the last one.
+  classroom(g, now, cx) {
+    const S = g.S, slots = g.classroom ?? [];
+    this.classSeat ??= {};
+    const shells = (this.hosts ?? []).filter((h) => h.state === "ready").flatMap((h) => h.shells)
+      .sort((a, b) => (a.address < b.address ? -1 : 1));
+    const live = new Set(shells.map((t) => t.address));
+    for (const k of Object.keys(this.classSeat)) {
+      if (live.has(k) && this.classSeat[k] < slots.length) continue;
+      const key = `shell:${k}`, at = this.at[key];
+      if (this.started && at && !live.has(k)) {
+        this.leaving[key] = this.classWho(k);
+        this.walk(`leave:${key}`, "door", g.door.x, g.door.y, pace(WALK), cx, this.posOf(at, now));
+      }
+      delete this.classSeat[k]; delete this.at[key]; this.seats?.release(key); delete this.classCast?.[k];
+    }
+    if (!slots.length) return [];
+    const taken = new Set(Object.values(this.classSeat));
+    for (const t of shells) {
+      if (this.classSeat[t.address] != null) continue;
+      const i = slots.findIndex((_, j) => !taken.has(j));
+      if (i < 0) break;
+      this.classSeat[t.address] = i; taken.add(i);
+    }
+    const seat = "t-stool"; // (a plain stool: pupils bring nothing grander)
+    const sitting = new Set(), out = [];
+    for (const t of shells) {
+      const i = this.classSeat[t.address];
+      if (i == null) continue;
+      const c = slots[i], who = this.classWho(t.address), key = `shell:${t.address}`;
+      const at = this.walk(key, `class-${i}`, c.x + 10 * S, c.y, pace(WALK), cx, this.started ? g.door : null);
+      const seated = at.spot === `class-${i}` && reached(at, now);
+      if (seated) sitting.add(i);
+      const anim = seated ? (A.ANIM[`p-${who}-typeside`] ? "typeside" : "type") : this.walkAnim(`p-${who}-`, at, (at.face ?? 1) < 0 ? "-l" : "");
+      out.push({ y: seated ? c.y - 0.1 : at.cy + 0.1, el: this.walkerBox(`class-${t.address.replace(/[^\w-]/g, "_")}`, at)
+        .child(A.actor(who, anim)).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address })) });
+    }
+    slots.forEach((c, i) => {
+      const dx = c.x + 12 * S;
+      out.push({ y: c.y, el: A.still("t-schooldesk", dx, c.y) });
+      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still("t-laptop", dx + 5 * S, c.y - 19 * S) });
+      else out.push({ y: c.y - 0.05, el: A.still(seat, c.x + 10 * S - A.w(seat) / 2, c.y) });
+    });
+    const extra = shells.length - Object.keys(this.classSeat).length;
+    if (extra > 0) {
+      const c = slots[slots.length - 1];
+      out.push({ ui: true, y: 1e5, el: div().absolute().left(c.x + 30 * S).top(c.y - 40 * S).px(4).rounded(6).bg("#5b4a5e99")
+        .text_size(10).text_color("#fffaf0").child(`+${extra}`) });
+    }
+    return out;
+  }
+
+  // Who sits at a shell's school desk: one of the cast, kept for that terminal; a newcomer gets someone not yet in
+  // the classroom when there is one (starting from its address's hash), so neighbours rarely look alike.
+  classWho(address) {
+    this.classCast ??= {};
+    if (this.classCast[address]) return this.classCast[address];
+    const cast = A.CAST.filter((w) => A.ANIM[`p-${w}-walk`]);
+    if (!cast.length) return A.CAST[0];
+    const used = new Set(Object.entries(this.classCast).filter(([k]) => this.classSeat?.[k] != null).map(([, w]) => w));
+    const h = A.hashOf(address);
+    const pick = cast.map((_, k) => cast[(h + k) % cast.length]).find((w) => !used.has(w)) ?? cast[h % cast.length];
+    return (this.classCast[address] = pick);
+  }
+
   // Closed agents carrying their box out.
   leavers(g, now, cx) {
     return Object.entries(this.leaving).flatMap(([k, who]) => {
@@ -3178,7 +3238,7 @@ export default class Office extends View {
         delete this.leaving[k]; delete this.at[key]; delete this.leftAt[k]; return [];
       }
       const face = at.face ?? -1;
-      return [{ y: at.cy + 0.1, el: this.walkerBox(`leave-${k}`, at).children([A.actor(who, this.walkAnim(`p-${who}-`, at, face < 0 ? "-l" : "")), ...(k.startsWith("orca:") ? [] : [this.carried("t-plantbox", face)])]) }];
+      return [{ y: at.cy + 0.1, el: this.walkerBox(`leave-${k}`, at).children([A.actor(who, this.walkAnim(`p-${who}-`, at, face < 0 ? "-l" : "")), ...(k.startsWith("orca:") || k.startsWith("shell:") ? [] : [this.carried("t-plantbox", face)])]) }];
     });
   }
 
