@@ -15,6 +15,7 @@ import { Floor, reached } from "./nav.js";
 import { IrcLog } from "./irclog.js";
 import * as RPS from "./rps.js";
 import * as FEAST from "./feast.js";
+import * as VISIT from "./visit.js";
 import * as DP from "./daypart.js";
 import { Seats, seatId } from "./seats.js";
 import { depthSort, nextCrossing } from "./depth.js";
@@ -281,6 +282,10 @@ export default class Office extends View {
           cx.notify();
         }
       });
+      // Guests from the future drop in now and then (visit.js), only when somebody is here to see them.
+      cx.timer.every(VISIT.CHECK_EVERY, (cx) => {
+        if (!this.visit && !this.feast && !this.party && !this.reducedMotion && this.present?.length && Math.random() < VISIT.CHANCE) { this.startVisit(cx, 2 + Math.floor(Math.random() * 2)); cx.notify(); }
+      });
       // The bird stretches its wings now and then: one lap of the room.
       cx.timer.every(150000, (cx) => { if (!this.reducedMotion && this.dayPart !== "night" && Math.random() < 0.5) { this.birdFly(Date.now(), cx); cx.notify(); } }); // (decoration: none under reduced motion)
       // The calf gets bored: water up, aim at the pterodactyl.
@@ -503,7 +508,7 @@ export default class Office extends View {
     const endPt = pts[pts.length - 1 - (hop ? 1 : 0)];
     at = this.at[key] = { spot, gx: x, gy: y, ex: endPt.x, ey: endPt.y, hop, pts: all, until: all[all.length - 1].t, face: at?.face ?? 1,
       hiddenUntil: fresh ? t0 : 0, alt: !hop && Math.hypot(endPt.x - x, endPt.y - y) > 2 };
-    if (spot === "door" || fresh) this.doorUntil = Math.max(this.doorUntil ?? 0, fresh ? t0 + 1800 : at.until);
+    if (spot === "door" || (fresh && !start?.portal)) this.doorUntil = Math.max(this.doorUntil ?? 0, fresh ? t0 + 1800 : at.until);
     if (F && !hop) this.yieldTo(key, endPt, at.until, now, cx);
     return this.leg(at, now, cx);
   }
@@ -611,6 +616,8 @@ export default class Office extends View {
       const ib = d.back && g.corridor ? Math.min(d.y + 3 * S, g.corridor.y0 - PAD_Y * S) : d.y + 3 * S;
       put(d.x + D2.deskX * S, (n - 1) * 13 * S + INTERN_W * S, ib, DEPTH.interns * S, false);
     }
+    // the time portal while it stands there
+    if (this.visit?.x != null) put(this.visit.x - A.w("portal") * 0.3, A.w("portal") * 0.6, this.visit.y, 4 * S, false);
     return F;
   }
 
@@ -1329,6 +1336,124 @@ export default class Office extends View {
       .child(small(`${TX.score.total}: ${tl.n}${v.localShare == null ? "" : ` · ${TX.score.localShare} %${v.localShare}`}${tl.y != null ? ` · ${TX.score.yesterday}: ${tl.y}` : ""}`, U.COLOR.bone))];
   }
 
+  // 🛸 misafir: the family from the future drops in; pressed again while they are here, it calls them home.
+  visitButton() {
+    const on = Boolean(this.visit);
+    return U.leatherButton().id("visit-btn").when(on, (el) => el.bg(U.COLOR.woodLight))
+      .on_click((_e, cx) => {
+        if (!this.visit) this.startVisit(cx, this.g ? Math.max(2, Math.min(VISIT.ALL.length, Math.floor(this.g.end / (110 * this.g.S)))) : 3);
+        else if (this.visit.phase === "tour") this.visit.start = Math.min(this.visit.start, Date.now() - VISIT.VISIT_MAX - 1);
+        cx.notify();
+      })
+      .child(`🛸 ${TX.visit}`);
+  }
+  // `n` of them (those who have not been here for longest) through a time portal against the wall; on a strip with no
+  // free stretch of wall they use the door like everybody else.
+  startVisit(cx, n) {
+    const now = Date.now(), seen = shared("stoneage.visitSeen") ?? {};
+    const who = VISIT.pickGuests(n, seen);
+    setShared("stoneage.visitSeen", { ...seen, ...Object.fromEntries(who.map((w) => [w, now])) });
+    const g = this.g, v = VISIT.newVisit(who, now);
+    if (g && this.floor) {
+      const y = baseBehind({ corridor: g.corridor }, g.backY, g.S);
+      const x = VISIT.portalX(this.floor.rects, g.corridor.y0 - 1, g.door.x + 20 * g.S, g.end - 10 * g.S, A.w("portal") - 14 * g.S, [g.zones.xS, g.zones.xM]);
+      if (x != null) { v.x = Math.round(x); v.y = y; v.W = g.end; }
+    }
+    this.visit = v;
+    this.say([{ who: null, text: "*** Yarıngiller #ofis kanalına ışınlandı 🛸", kind: "join", delay: 0 }, ...VISIT.gasp(this.present ?? [])], cx);
+    cx.timer.after(60, (cx) => { if (this.visit === v) { v.grown = true; cx.notify(); } });
+    cx.timer.after(VISIT.OPEN_MS + 30, (cx) => cx.notify());
+  }
+  // Where a stop is in the room, and which way to look there. A thing that is not there: an open bit of floor instead.
+  visitGoal(stop, g, now) {
+    const S = g.S, at = g.at, y = g.midY;
+    const beside = (key, w, side) => (at[key] == null ? null : { x: side < 0 ? at[key] - 14 * S : at[key] + w + 14 * S, y, face: -side });
+    if (stop.to === "person") {
+      const here = (this.hereNow ?? []).filter((a) => this.at[a.address] && this.who[a.address]);
+      const a = here[Math.floor(Math.random() * here.length)];
+      if (a) { const p = this.posOf(this.at[a.address], now); return { x: p.x + 33 * S, y: Math.abs(p.y - y) < 8 * S ? p.y : y, face: -1, b: this.who[a.address] }; }
+    }
+    const goal = stop.to === "grill" && !this.feast ? { ...beside("counter", A.w("counter"), 1), x: g.zoneX + A.w("counter") + 10 * S }
+      : stop.to === "jar" ? beside("cooler", A.w("cooler"), -1) : stop.to === "couch" ? beside("couch", A.w("couch-lavender") * 0.5, 1)
+      : stop.to === "nest" ? beside("dinonest", A.w("t-dinonest"), -1)
+      : stop.to === "machines" && this.mkeys?.[0] ? beside(this.mkeys[0], 0, -1)
+      : null;
+    if (goal?.y != null) return goal;
+    if (stop.to === "dash") {
+      // the far end of the corridor, from wherever the last one ended
+      const a = g.door.x + 16 * S, b = g.zones.xM - 12 * S, left = this.visit.dashLeft = !(this.visit.dashLeft ?? (this.visit.x ?? a) < (a + b) / 2);
+      return { x: left ? a : b, y, face: left ? 1 : -1 };
+    }
+    return { ...(this.safeSpot(g) ?? { x: (g.zones.xS + g.zones.xM) / 2, y }), face: 1 };
+  }
+  // The visit, one render: the portal, and each guest on the way to a stop, busy at it, or going home.
+  visitEls(g, now, cx) {
+    const v = this.visit;
+    if (!v) return [];
+    const S = g.S, els = [];
+    if (v.x != null && v.W !== g.end) { v.x = null; } // the strip was resized: the portal's place is gone, they leave by the door
+    const phase = VISIT.nextPhase(v, now);
+    if (phase !== v.phase) {
+      v.phase = phase;
+      if (phase === "tour") {
+        const [a, b] = Object.keys(v.guests), host = this.present?.[Math.floor(Math.random() * this.present.length)];
+        this.say([{ who: a, text: VISIT.hello(a), delay: 1500 }, ...(b ? [{ who: b, text: VISIT.hello(b), delay: 2600 }] : []), ...VISIT.answer(host)], cx);
+      }
+      if (phase === "close") {
+        v.closeAt = now; v.grown = false;
+        for (const w of Object.keys(v.guests)) delete this.at[`visit:${w}`];
+        this.wakeAt("visit-close", now + VISIT.CLOSE_MS, cx);
+      }
+      if (phase === "over") { this.visit = null; cx.timer.after(30, (cx) => cx.notify()); return []; }
+    }
+    if (v.x != null) {
+      // it opens like an eye: a bright slit that widens, and closes the same way
+      const k = v.grown ? 1 : 0.06, w = A.w("portal") * k, h = A.h("portal");
+      els.push({ y: v.y, el: image(A.anim("portal")).id(`portal-${v.born ??= v.start}`).absolute().left(v.x - w / 2).top(v.y - h).w(w).h(h)
+        .opacity(v.grown ? 1 : 0).transition("left", { duration: 700, easing: "ease-out" }).transition("width", { duration: 700, easing: "ease-out" })
+        .transition("opacity", { duration: 500, easing: "linear" }) });
+    }
+    if (v.phase !== "tour") return els;
+    const gate = v.x != null ? { x: v.x, y: g.corridor.y0 + 2 * S, portal: true } : g.door;
+    for (const [w, s] of Object.entries(v.guests)) {
+      if (s.out) continue;
+      const key = `visit:${w}`, stop = VISIT.stopOf(v, w, now);
+      const fading = s.fadeAt && now >= s.fadeAt;
+      if (stop && !s.goal) s.goal = this.visitGoal(stop, g, now);
+      const goal = stop ? s.goal : { x: gate.x, y: gate.y, face: 1 };
+      const spot = stop ? `visit-${s.i}` : v.x != null ? "portal" : "door";
+      const at = this.walk(key, spot, goal.x, goal.y, pace(WALK) * VISIT.GUESTS[w].speed, cx, gate);
+      const walking = now < at.until;
+      if (stop) {
+        // (standing beside a spot somebody else holds is good enough to look from)
+        const there = !at.outside && (reached(at, now) || (at.alt && !walking));
+        const did = VISIT.stepGuest(v, w, there, now);
+        if (did === "arrived") {
+          const eat = !stop.bite || this.grill?.stage === "cooked";
+          const text = eat ? stop.line.replaceAll("{b}", T.PEOPLE[goal.b]?.nick ?? "dostum") : "mangal boş mu? hap getirmeliydim 😢";
+          if (stop.bite && eat) this.bite(now); else if (!eat) s.noMeat = true;
+          this.say([{ who: w, text, delay: 0 }, ...(goal.b && Math.random() < 0.6 ? VISIT.answer(goal.b) : [])], cx);
+        }
+        if (did === "next") { s.goal = null; s.noMeat = false; cx.timer.after(20, (cx) => cx.notify()); }
+        this.wakeAt(key, now + (s.there ? Math.max(100, s.there + stop.ms - now) : 1000), cx);
+      } else {
+        if (!v.bye) { v.bye = true; this.say([{ who: w, text: VISIT.bye(w), delay: 0 }], cx); }
+        // home: into the light one after the other (near enough is enough, so nobody queues at the rim)
+        const p = this.posOf(at, now);
+        if (!s.fadeAt && !at.outside && !walking && Math.hypot(p.x - gate.x, p.y - gate.y) < 34 * S) { s.fadeAt = now; cx.timer.after(420, (cx) => cx.notify()); }
+        if (s.fadeAt && now - s.fadeAt >= 400) { s.out = true; delete this.at[key]; cx.timer.after(20, (cx) => cx.notify()); continue; }
+        this.wakeAt(key, now + 500, cx);
+      }
+      const side = (walking ? at.face ?? 1 : goal.face ?? 1) < 0 ? "-l" : "", fx = this.fxFor(`visit-${w}`);
+      const has = (a) => (A.ANIM[`p-${w}-${a}${side}`] ? `${a}${side}` : A.ANIM[`p-${w}-${a}`] ? a : null);
+      const doing = walking ? this.walkAnim(`p-${w}-`, at, side) : (fx?.anim && has(fx.anim)) || (stop && s.there && !s.noMeat && has(stop.do)) || "stand";
+      els.push({ y: at.cy + 0.1, el: this.walkerBox(`visit-${w}`, at, !fading).cursor_pointer().on_click((_e, cx) => this.poke(`visit-${w}`, w, cx))
+        .child(div().id(`visit-body-${w}`).absolute().left(0).top(0).size_full().opacity(fading ? 0 : 1).transition("opacity", { duration: 380, easing: "linear" })
+          .child(this.moveWrap(A.actor(w, doing), fx, S)))
+        .children([...this.fxEls(fx, A.BOX_W * S, A.BOX_H * S, S), this.talkBubble(w, (A.BOX_H - (w === "bip" ? 26 : A.HEAD)) * S - 20)].filter(Boolean)) });
+    }
+    return els;
+  }
   startFeast(cx) {
     const now = Date.now();
     const present = [...new Set(Object.values(this.who))];
@@ -1504,15 +1629,23 @@ export default class Office extends View {
     if (!s || Date.now() > s.until) return null;
     // Cut by code points, never inside an emoji (a lone surrogate half is invalid UTF-8 and breaks the render).
     const chars = Array.from(s.text);
-    const text = chars.length > 34 ? `${chars.slice(0, 33).join("")}…` : s.text;
+    // A long line goes on two rows, broken at the space nearest its middle; only what does not fit there is cut.
+    let rows = [s.text];
+    if (chars.length > 34) {
+      const mid = Math.min(34, chars.length / 2), gap = chars.map((c, i) => (c === " " && i <= 36 ? i : -1)).filter((i) => i > 0).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? 34;
+      const rest = chars.slice(gap).join("").trim(), more = Array.from(rest);
+      rows = [chars.slice(0, gap).join(""), more.length > 38 ? `${more.slice(0, 37).join("")}…` : rest];
+    }
+    const longest = Math.max(...rows.map((l) => Array.from(l).length));
     // Near the strip's right edge the bubble opens to the left (it would be cut off by the edge otherwise):
     // the speaker's x from its walk (people by their character, animals by their own key), the grill's from geometry.
     const W = this.g?.end ?? this.size?.width ?? Infinity, now = Date.now(); // (the scene's width)
     const addr = Object.keys(this.who ?? {}).find((k) => this.who[k] === who);
-    const at = this.at[addr ?? who];
+    const at = this.at[addr ?? who] ?? this.at[`visit:${who}`];
     const x = who === "grill" ? (this.g?.at.counter ?? 0) + A.w("counter") / 2 : at ? this.posOf(at, now).x : 0;
-    const flip = x + Math.min(240, 7 * chars.length + 24) > W - 4;
-    return this.bubble(top, T.PEOPLE[who]?.color ?? "#5b4a5e", boxW, flip).child(text);
+    const flip = x + Math.min(280, 7 * longest + 24) > W - 4;
+    const el = this.bubble(top - (rows.length - 1) * 15, T.PEOPLE[who]?.color ?? "#5b4a5e", boxW, flip);
+    return rows.length > 1 ? el.h(31).flex_col().items_start().justify_center().children(rows.map((l) => div().h(14).flex().items_center().child(l))) : el.child(rows[0]);
   }
 
   // Animals resting near `goal` get up and go elsewhere, so whoever needs that way in can pass.
@@ -2053,7 +2186,7 @@ export default class Office extends View {
       (this.windowRects ?? []).map((r) => r.x).join(",")].join("|");
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
-    const floorKey = cacheKey + "|" + here.map((a) => `${this.desk[a.address]}:${Math.min(3, descendants(all, a.address).length)}`).join(",");
+    const floorKey = cacheKey + "|" + here.map((a) => `${this.desk[a.address]}:${Math.min(3, descendants(all, a.address).length)}`).join(",") + `|${this.visit?.x ?? "-"}`;
     if (this.floorCache?.key !== floorKey) {
       this.floorCache = { key: floorKey, F: this.buildFloor(g, W, H, here, all, deskCount) };
       // furniture came or moved (a class desk, interns): whoever's way now runs through it walks around instead
@@ -2259,6 +2392,7 @@ export default class Office extends View {
       ...this.visitorMom(g, now, cx),
       ...[this.tortoise(g, now, cx)].filter(Boolean),
       ...(this.feastEls ?? []),
+      ...this.visitEls(g, now, cx),
     ];
     const floor = depthSort(floorItems);
     // the depths walkers can cross (furniture fronts, standing people): leg() redraws when one is crossed
@@ -2275,7 +2409,7 @@ export default class Office extends View {
         ...floor.filter((o) => !o.ui).map((o) => o.el),
         ...this.waterJet(W, H),
         ...lightLayer(L, { W, H, S, wallBottom: g.wallBottom, motion: !this.reducedMotion, torches: this.torchLit ? this.torchPts ?? [] : [],
-          part: this.dayPart, glows: this.shroomSpots(g).map((m) => ({ x: m.x + A.w("t-glowshrooms") / 2, y: m.base - A.h("t-glowshrooms") * 0.55 })), windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
+          part: this.dayPart, glows: this.shroomSpots(g).map((m) => ({ x: m.x + A.w("t-glowshrooms") / 2, y: m.base - A.h("t-glowshrooms") * 0.55 })).concat(this.visit?.grown && this.visit.x != null ? [{ x: this.visit.x, y: this.visit.y - A.h("portal") * 0.5 }] : []), windows: this.windowRects ?? [], fires: this.fireLights(g), screens: dark ? this.screenLights(g, byDesk) : [],
           lamp: g.at.lamp != null ? { x: g.at.lamp + A.w("floorlamp") / 2, y: g.floorY - A.h("floorlamp") + 8 * S } : null }),
         ...(this.fireflyEls ?? []),
         ...(this.torchLit && FIRE_FX ? this.flameEls ?? [] : []),
@@ -2289,7 +2423,7 @@ export default class Office extends View {
         ...(list.length ? [] : [this.sign(W, g)]),
         ...this.orcaCard(),
         ...this.scoreCard(),
-        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), this.bellButton(), ...this.orcaButton(), this.debugButton(), ...this.waitingButton(list), ...this.pagerButtons(g)]),
+        div().absolute().left(6).top(6).flex().gap(4).children([this.ircButton(), this.motionButton(), this.timeButton(), this.qualityButton(), this.feastButton(), this.visitButton(), this.bellButton(), ...this.orcaButton(), this.debugButton(), ...this.waitingButton(list), ...this.pagerButtons(g)]),
       ]);
   }
 

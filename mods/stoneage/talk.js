@@ -16,6 +16,13 @@ export const PEOPLE = {
   baby: { nick: "Kıvılcım", mode: "", color: "#e67e22", mood: "bebek" },
   tortoise: { nick: "Tosbi", mode: "", color: "#6b8e23", mood: "temizlikçi kaplumbağa" },
   bird: { nick: "Pteri", mode: "", color: "#c0392b", mood: "pterodaktil" },
+  // the Yarıngiller, guests from the future (visit.js)
+  roket: { nick: "Roket", mode: "", color: "#ca5a10", mood: "uçan çizmeli baba, gerçek yemeğe hayran" },
+  nova: { nick: "Nova", mode: "", color: "#1f6fb2", mood: "jetpack'li anne, her şeyin fotoğrafını çeker" },
+  piksel: { nick: "Piksel", mode: "", color: "#8e2f8e", mood: "uçan sandalyesiyle yarışan dokuz yaşında dahi" },
+  dede: { nick: "Kozmo Dede", mode: "", color: "#34437a", mood: "uçan tabağında uyuyakalan bilge" },
+  civata: { nick: "Cıvata", mode: "", color: "#9a5526", mood: "fazla kibar robot uşak" },
+  bip: { nick: "Bip", mode: "", color: "#8a5aa8", mood: "üç gözlü uzaylı evcil hayvan" },
   grill: { nick: "Mangal", mode: "", color: "#a04000", mood: "mangal" },
 };
 

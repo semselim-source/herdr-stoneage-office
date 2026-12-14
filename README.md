@@ -24,6 +24,7 @@ Every agent you start walks in through the cave door and sits down at a stone de
 - **Time of day, your call:** the 🕐 button follows your clock, or pins the office to morning, day, sunset or night, and the office keeps that part of the day's routines: at dawn the pterodactyl calls and flies a lap, the dino gets up and stretches and the tortoise does a morning sweep, arrivals yawn; at sunset someone goes for an evening bite; at night the dino curls up in its nest, people nap sooner and fireflies blink in the windows. A new day brings back the bird that fled and the toddler who went home. By day the torches hang unlit; at dusk they flare up. A ⚙ button picks the light quality (low, balanced, high).
 - **A cosy cave:** a log beam along the ceiling with ivy hanging from it, plank shelves of bark books, potions and candles, cave-painting banners and patterned rugs. The water jar stands where a window's daylight lands.
 - **🍖 Feast on demand:** press the feast button and everyone comes to the grill: every agent leaves their desk, and every cast member without an agent walks in through the door as a guest. They eat the roast to the bone and go back. Çakıl brings the toddler along if she has gone home, puts her down by the grill and carries her out again.
+- **🛸 Guests from the future:** press the guests button (or just wait) and a time portal opens by the wall. Out come the Yarıngiller, a family from a space age that never was: Roket the dad in hover boots, who has never tasted real meat; Nova the mum, with a jetpack and a camera; Piksel, nine, who races everyone in her hovering chair; Kozmo Dede, asleep on his flying disc; Cıvata the very polite robot butler; and Bip, who has three eyes. They look round, chat with your agents and go home through the portal. Press again to call them home early.
 - **Rock-paper-scissors:** now and then two idle coworkers play taş-kağıt-makas at the water jar. The loser sulks off to the couch and gets someone up from it (they wake, stand up and step off before the loser sits down), and that one plays the winner. Two wins take the game.
 - **Double-click the baby dino:** it wakes up and goes looking for the toddler (you know what happens next), or, if she has gone home, it trots off to its nest for a nap.
 - **Double-click the mammoth calf:** if the pterodactyl is out flying, the calf fills its trunk and soaks it, and the bird flees through a window.
@@ -37,6 +38,8 @@ Every agent you start walks in through the cave door and sits down at a stone de
 | Golden hour | Night |
 |---|---|
 | ![Golden hour](screenshots/golden-hour.png) | ![Night](screenshots/night.png) |
+
+![Guests from the future](screenshots/guests.png)
 
 | The desks | The couch, the grill and the water jar | The machine corner and the classroom at night |
 |---|---|---|

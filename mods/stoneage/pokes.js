@@ -91,6 +91,49 @@ export const POKES = {
     { text: "/me yağ damlası ateşe düşüp alevleniyor", fx: "sparkles", move: "bounce", bite: true },
     { text: "/me duman halkalar çiziyor", fx: "steam", move: "none" },
   ],
+  // the guests from the future (visit.js)
+  roket: [
+    { text: "dikkat, çizmeler sıcak! 🚀", fx: "steam", move: "hop", anim: "wave" },
+    { text: "bizde dürtmek için uygulama var", fx: "stars", move: "wobble" },
+    { text: "imza mı? tabii! taşa mı atıyoruz?", fx: "sparkles", move: "bounce", anim: "wave" },
+    { text: "/me gözlüğünü düzeltip gülümsüyor", fx: "hearts", move: "none" },
+    { text: "patronuma burada olduğumu söylemeyin 😅", fx: "sweat", move: "shake" },
+  ],
+  nova: [
+    { text: "peynir deyin! 📸", fx: "stars", move: "none", anim: "photo" },
+    { text: "saçım mı? yerçekimsiz kuaför 💙", fx: "sparkles", move: "bounce" },
+    { text: "ay çok tatlısınız!", fx: "hearts", move: "hop", anim: "wave" },
+    { text: "/me jetpack'ine hafifçe gaz veriyor", fx: "dust", move: "hop" },
+    { text: "bu mağaranın metrekaresi kaç?", fx: "notes", move: "wobble" },
+  ],
+  piksel: [
+    { text: "yakalayamazsın ki! 🏁", fx: "dust", move: "shake", anim: "cheer" },
+    { text: "sandalyem saatte 300 yapıyor, söz 😎", fx: "stars", move: "hop" },
+    { text: "bir daha! bir daha!", fx: "hearts", move: "bounce", anim: "cheer" },
+    { text: "/me kornaya basıyor: DAT DAT 📯", fx: "notes", move: "wobble" },
+    { text: "taştan yapılmış oyun konsolunuz var mı?", fx: "sparkles", move: "none", anim: "wave" },
+  ],
+  dede: [
+    { text: "hı? kim? kaçıncı yüzyıl? 💤", fx: "zz", move: "shake" },
+    { text: "/me bıyığını burup göz kırpıyor", fx: "stars", move: "none" },
+    { text: "bastonum da senden selam söylüyor ✨", fx: "sparkles", move: "bounce", anim: "wave" },
+    { text: "ben bu fıkrayı mağara duvarında okumuştum", fx: "notes", move: "wobble" },
+    { text: "gençler... hep bir dürtme hâli", fx: "sweat", move: "none" },
+  ],
+  civata: [
+    { text: "bzzt! orası reset düğmesi! 💥", fx: "stars", move: "shake", anim: "glitch" },
+    { text: "buyurun efendim? 🎩", fx: "none", move: "none", anim: "wave" },
+    { text: "gıdıklanma modülüm yok. hi. hi. hi.", fx: "notes", move: "wobble" },
+    { text: "çay? kahve? cıvata yağı? ☕", fx: "steam", move: "bounce" },
+    { text: "/me antenini düzeltip sıraya giriyor", fx: "sparkles", move: "hop" },
+  ],
+  bip: [
+    { text: "bip bip bip! 💜", fx: "hearts", move: "hop", anim: "wave" },
+    { text: "/me üç gözünü sırayla kırpıyor", fx: "sparkles", move: "none" },
+    { text: "biiiip? 👁👁👁", fx: "stars", move: "wobble" },
+    { text: "/me kuyruğunu yay gibi sallıyor", fx: "notes", move: "bounce" },
+    { text: "bip!! 😳", fx: "sweat", move: "shake", anim: "wave" },
+  ],
 };
 
 // One of the five, never the same as last time for that target.
