@@ -74,7 +74,10 @@ const MIN_DESKS = 4;
 // the collision grid are keyed on it too — new layout code always lays the room out afresh.
 const LOAD_ID = `${Date.now()}-${Math.random()}`;
 // 2.5D side-profile desk unit, in sprite px: the stool (with whoever sits on it) on the left, the desk on the right.
-const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 45, surface: 22, screen: [18, 4, 10, 10] };
+const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 48, surface: 22,
+  // the middle of each desk's screen (px from the desk's left edge, px above the floor) and its half width: printed by art-src/deskscreen.py
+  screens: { "desk-ang-a": [25, 36, 4.5], "desk-ang-b": [23, 32, 4] } };
+const deskName = (i) => (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b");
 // The two middle desks of every four face the other way (stool on the right, the sitter facing left), so the
 // coworkers in the middle face each other. Everything placed in a desk unit goes through `mirrorX` for those.
 // All desks face the same way (the mirrored middle pair was dropped: the owner prefers them parallel). Kept as a
@@ -2935,11 +2938,10 @@ export default class Office extends View {
     const els = [A.still("rug", g.coolerX + A.w("cooler") / 2 - A.w("rug") / 2, g.base.cooler + 8 * S), ...this.messEls()];
     // a woven rug under every desk, the two patterns taking turns
     if (A.SIZE["rug-red"]) for (const i of g.deskIdx) {
-      // same slant as the desk above it (the rug art runs the other way, so it is mirrored for unmirrored desks),
-      // centred under the desk and its stool
-      const d = g.deskPos(i), base = i % 2 ? "rug-rust" : "rug-red", name = mirrored(i) ? base : `${base}-l`;
+      // the desk's projection: front edge along the wall, the sides running back up-right; under the desk and its stool
+      const d = g.deskPos(i), base = i % 2 ? "rug-rust" : "rug-red", name = mirrored(i) ? `${base}-l` : base;
       const cx = d.x + (mirrorX(i, D2.seat - 7, D2.deskX + D2.w - D2.seat + 7) + (D2.deskX + D2.w - D2.seat + 7) / 2) * S;
-      els.push(A.still(name, cx - A.w(base) / 2, d.y + 9 * S));
+      els.push(A.still(name, cx - A.w(base) / 2, d.y + 5 * S));
     }
     for (const p of this.floor?.props ?? [])
       els.push(...U.contactShadow(p.x - 2 * S, p.base, p.w + 4 * S, S));
@@ -2972,7 +2974,7 @@ export default class Office extends View {
     const st = a?.status;
     const away = Boolean(a) && this.at[a.address]?.spot !== "desk";
     const done = st === "done" && !away;
-    const name = A.SIZE["desk-ang-a"] ? (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b") : i % 2 === 0 ? "desk-side-a" : "desk-side-b";
+    const name = deskName(i);
     const dh = (A.SIZE[name]?.[1] ?? D2.h);
     const flip = mirrored(i), dw = A.SIZE[name] ? A.w(name) / S : D2.w;
     const dx = mirrorX(i, D2.deskX, dw) * S, boxH = D2.h * S + 30 * S;
@@ -2984,30 +2986,17 @@ export default class Office extends View {
       .when(Boolean(a?.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
       .children([
         A.still(A.SIZE[name] ? (flip ? `${name}-l` : name) : A.deskOf(i), dx, floor),
-        // a few things of their own on the desk's far corner (books with a crystal, or a star stone and ink pot)
-        ...(A.SIZE["t-clutter-books"] ? [A.still(i % 2 ? "t-clutter-star" : "t-clutter-books",
-          flip ? dx + (dw - 2) * S - A.w("t-clutter-books") : dx + 2 * S, surf + 1 * S)] : []),
-        this.screen2(away ? "idle" : st, away, flip ? dx + (dw - D2.screen[0] * 2 - D2.screen[2]) * S : dx, floor, dh),
+        ...this.deskScreen(name, away ? "idle" : st, away, flip, dx, floor),
         ...Array.from({ length: tablets }, (_, k) => A.still("t-tablet", dx + 10 * S, surf + 4 * S - k * 2.5 * S)),
         ...(done ? [this.ding(dx + 20 * S, floor - dh * S - 10 * S), ...this.confetti(a.address, floor)] : []),
       ]);
   }
 
-  // The status on the side desk's monitor (screen rect D2.screen, from the desk's top-left).
-  screen2(st, screensaver, dx, floor, dh = D2.h) {
-    const S = A.S;
-    const [sx, sy, sw, sh] = D2.screen;
-    const el = div().absolute().left(dx + sx * S).top(floor - dh * S + sy * S).w(sw * S).h(sh * S).overflow_hidden().rounded(S);
-    if (st === "working") return el.children(CODE.map((c, k) =>
-      div().absolute().left(S * (k % 2 === 0 ? 1 : 2)).top(S * (1 + 2.6 * k)).h(S * 1.2).rounded(S).bg(c)
-        .map((e) => M.loop(e, "width", { from: 1.5 * S, to: S * (10 - (k % 2) * 3), period: 700 + k * 260, easing: "linear" }))));
-    if (st === "blocked") return el.bg("#5a2233").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#ff8a8a")
-      .child("!").map((e) => M.loop(e, "opacity", { from: 0.4, to: 1, period: 700 }));
-    if (st === "done") return el.bg("#1f4a36").flex().items_center().justify_center().text_size(5 * S).font_bold().text_color("#8af0a8").child("✓");
-    return el.when(screensaver, (e) => e.child(div().absolute().top(S * 5).size(S * 2).rounded_full().bg("#7fb8f0")
-      .map((e) => M.loop(e, "left", { from: S, to: S * 9, period: 5000 }))));
+  // The status on the desk's monitor: an overlay as big as the desk, painted on its slanted glass (art-src/deskscreen.py).
+  deskScreen(name, st, screensaver, flip, dx, floor) {
+    const show = { working: "code", blocked: "alert", done: "done" }[st] ?? (screensaver ? "rest" : null);
+    return show ? [A.still(`${name}-${show}${flip ? "-l" : ""}`, dx, floor)] : [];
   }
-
 
   // What's on the monitor at (mx, surf): its foot's left edge and the desk surface.
   screen(st, screensaver, mx, surf) {
@@ -3464,14 +3453,14 @@ export default class Office extends View {
   // Where each busy screen is and its state colour (light.js draws the glow after dark).
   screenLights(g, byDesk) {
     const S = g.S;
-    const [sx, sy, sw, sh] = D2.screen;
     const out = [];
     for (const i of g.deskIdx) {
       const a = byDesk[i];
       if (!a || this.at[a.address]?.spot !== "desk" || a.status === "idle") continue;
       const pos = g.deskPos(i), dr = g.deskRect(i);
       const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
-      out.push({ x: dr.left + (mirrored(i) ? D2.w - sx - sw / 2 : sx + sw / 2) * S, y: pos.y - (D2.h - sy - sh / 2) * S, r: sw * S, color });
+      const [sx, sy, half] = D2.screens[deskName(i)];
+      out.push({ x: dr.left + (mirrored(i) ? D2.w - sx : sx) * S, y: pos.y - sy * S, r: 2 * half * S, color });
     }
     return out;
   }

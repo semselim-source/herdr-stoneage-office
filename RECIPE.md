@@ -25,8 +25,8 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - the door in the wall beside it, with a carved stone "ÇIKIŞ" sign, and the stone hearth right beside the door;
   - the tortoise's moss hut at the front.
 - **Agents (the rest, from constraints):**
-  - at least 4 angled stone desks in two staggered rows (back and front), all facing the same way, starting right after the hearth (`MIRROR_MIDDLE` in `main.js` turns the middle two of every four round to face each other);
-  - each desk has a stone monitor and keyboard, a fur stool, a patterned rug, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`;
+  - at least 4 desks (stone and wood in turn, in the school desks' projection: front edge parallel to the back wall, the long side running back up-right) in two staggered rows (back and front), all facing the same way, starting right after the hearth (`MIRROR_MIDDLE` in `main.js` turns the middle two of every four round to face each other);
+  - each desk has a monitor and keyboard seen from the side, the screen turned to the sitter on the left, a fur stool, a patterned rug at the same angle, and a wooden nameplate with a status dot, a space-colour tile and `space · tab`;
   - zone widths come from `layout.js` (`planZones`): real sprite widths, minimum and preferred widths per zone, desks paged when they do not fit (`◀ masa 1/2 ▶`).
 - **Social (gets what is left; it runs to the right wall when there is no machine corner):**
   - a log couch with fur cushions, parallel to the back wall and right against it;
@@ -55,7 +55,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 
 **Top left:** leather buttons `💬 #ofis`, `🐢` (reduced motion), the time of day (`saat` / `sabah` / `gündüz` / `gün batımı` / `gece`), the light quality (`düşük` / `dengeli` / `yüksek`), `🍖 şölen` (a feast on demand), `🐞` (developer view), and, when the desks are paged, `◀ masa n/m ▶`.
 
-All furniture and props are drawn in one fixed three-quarter top-down view, with fronts facing the lower left and light from the upper left. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall, or narrower than the scene's minimum at 2 px: `minWidth`, 420 px).
+All furniture and props are drawn in one fixed three-quarter top-down view, with light from the upper left. Desks, rugs, the couch and the machines stand with their front edge parallel to the back wall. Characters are side or three-quarter views. One sprite pixel is 2 screen px (1 px when the strip is under 210 px tall, or narrower than the scene's minimum at 2 px: `minWidth`, 420 px).
 
 With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gelsin." ("Nobody here yet. Start an agent and they'll come in.").
 
@@ -140,7 +140,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 
 - **Layout** `layouts/stoneage.json`: the node tree above. It uses the shipped mods `workspace-chrome`, `spaces`, `tabs`, `pane`, `files`, `changes` and `workspace-status`, plus the two mods here.
 - **Mod `stoneage`** (`mod.json`: `{ "place": "none", "title": "Tas Devri Ofisi" }`):
-  - `main.js`: the scene. Seats agents by address; tracks status times; computes the geometry (`geometry()`, zones, desks `D2 = {unit 52, seat 10, deskX 14, w 36, h 45, surface 22}`); runs walkers, grill, bird, critters, toddler, courier, Orca visitors and the machine corner; `render()`.
+  - `main.js`: the scene. Seats agents by address; tracks status times; computes the geometry (`geometry()`, zones, desks `D2 = {unit 52, seat 10, deskX 14, w 36, h 48, surface 22, screens}`, where `screens` holds the middle and half width of each desk's slanted screen); runs walkers, grill, bird, critters, toddler, courier, Orca visitors and the machine corner; `render()`.
   - `layout.js`: `planZones` / `minWidth`, the constraint zone layout (pure, tested).
   - `nav.js`: `Floor`, an A* depth grid with inflated footprints and a seat way-in corridor. Walks are checked exactly in space and time against everyone walking (`sweep`: no sampling) and standing; paths collapse to corners before smoothing; `reached()` is the one arrival test (an alternative spot is not arrival); a per-frame planning budget in steps and milliseconds of planning time, with failures labelled `busy` / `occupied` / `nopath` / `blocked`.
   - `seats.js`: seat reservations (claimed before setting off, one per walker).
@@ -173,6 +173,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
+  - `deskscreen.py` finds the dark glass on each built desk and paints the slanted screen pictures on it (`desk-ang-<a|b>-<code|alert|done|rest>`: running code, red `!`, green tick, sleeping screen). Run it after `build_props.py`, then `apply_sizes.py`, `mirror_props.sh` and `stills.sh`; it prints the `screens` numbers for `main.js`.
   - `mirror_props.sh` makes the left-facing copies of the desks, stools and rugs (used when `MIRROR_MIDDLE` is on); `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
 - **Tests and QA** (`art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|daypart|motion|rps|feast|irclog|heat|card|labevents|orcacard|scorecard|morning>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).

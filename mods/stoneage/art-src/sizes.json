@@ -418,11 +418,11 @@
   ],
   "desk-ang-a": [
    36,
-   45
+   48
   ],
   "desk-ang-b": [
    36,
-   39
+   43
   ],
   "t-seat": [
    25,
@@ -482,11 +482,11 @@
   ],
   "rug-red": [
    58,
-   39
+   20
   ],
   "rug-rust": [
    58,
-   32
+   20
   ],
   "t-clutter-books": [
    15,
@@ -543,6 +543,38 @@
   "counter-fx": [
    36,
    37
+  ],
+  "desk-ang-a-code": [
+   36,
+   48
+  ],
+  "desk-ang-a-alert": [
+   36,
+   48
+  ],
+  "desk-ang-a-done": [
+   36,
+   48
+  ],
+  "desk-ang-a-rest": [
+   36,
+   48
+  ],
+  "desk-ang-b-code": [
+   36,
+   43
+  ],
+  "desk-ang-b-alert": [
+   36,
+   43
+  ],
+  "desk-ang-b-done": [
+   36,
+   43
+  ],
+  "desk-ang-b-rest": [
+   36,
+   43
   ]
  },
  "ANIM": {
@@ -1433,6 +1465,22 @@
   "counter-half",
   "counter-little",
   "counter-raw",
+  "desk-ang-a-alert",
+  "desk-ang-a-alert-l",
+  "desk-ang-a-code",
+  "desk-ang-a-code-l",
+  "desk-ang-a-done",
+  "desk-ang-a-done-l",
+  "desk-ang-a-rest",
+  "desk-ang-a-rest-l",
+  "desk-ang-b-alert",
+  "desk-ang-b-alert-l",
+  "desk-ang-b-code",
+  "desk-ang-b-code-l",
+  "desk-ang-b-done",
+  "desk-ang-b-done-l",
+  "desk-ang-b-rest",
+  "desk-ang-b-rest-l",
   "floorlamp",
   "hearth",
   "m-tamga-alarm",

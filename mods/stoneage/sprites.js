@@ -2,7 +2,7 @@
 // SIZE: stills, [w, h]. ANIM: loops, [w, h, dx, dy] from the point between the feet.
 // CAST: the coworkers. LIVE: props that are animations (.webp) rather than stills (.png).
 export const CAST = ["sef", "kodcu", "yerli", "kaya", "cakil"];
-export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-fx", "counter-half", "counter-little", "counter-raw", "fishtank", "floorlamp", "hearth", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "w-torch", "w-torch-fx"];
+export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-fx", "counter-half", "counter-little", "counter-raw", "desk-ang-a-alert", "desk-ang-a-alert-l", "desk-ang-a-code", "desk-ang-a-code-l", "desk-ang-a-done", "desk-ang-a-done-l", "desk-ang-a-rest", "desk-ang-a-rest-l", "desk-ang-b-alert", "desk-ang-b-alert-l", "desk-ang-b-code", "desk-ang-b-code-l", "desk-ang-b-done", "desk-ang-b-done-l", "desk-ang-b-rest", "desk-ang-b-rest-l", "fishtank", "floorlamp", "hearth", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "w-torch", "w-torch-fx"];
 export const SIZE = {
   "p-sef": [37, 52],
   "p-kodcu": [26, 52],
@@ -108,8 +108,8 @@ export const SIZE = {
   "m-puddle": [26, 10],
   "desk-side-a": [40, 35],
   "desk-side-b": [40, 34],
-  "desk-ang-a": [36, 45],
-  "desk-ang-b": [36, 39],
+  "desk-ang-a": [36, 48],
+  "desk-ang-b": [36, 43],
   "t-seat": [25, 34],
   "w-birdnest": [34, 40],
   "t-dinonest": [34, 19],
@@ -124,8 +124,8 @@ export const SIZE = {
   "w-banner": [19, 34],
   "w-shelf-books": [46, 18],
   "w-shelf-potions": [46, 17],
-  "rug-red": [58, 39],
-  "rug-rust": [58, 32],
+  "rug-red": [58, 20],
+  "rug-rust": [58, 20],
   "t-clutter-books": [15, 13],
   "t-clutter-star": [15, 14],
   "hearth": [42, 39],
@@ -140,6 +140,14 @@ export const SIZE = {
   "t-glowshrooms": [22, 22],
   "w-torch-fx": [9, 16],
   "counter-fx": [36, 37],
+  "desk-ang-a-code": [36, 48],
+  "desk-ang-a-alert": [36, 48],
+  "desk-ang-a-done": [36, 48],
+  "desk-ang-a-rest": [36, 48],
+  "desk-ang-b-code": [36, 43],
+  "desk-ang-b-alert": [36, 43],
+  "desk-ang-b-done": [36, 43],
+  "desk-ang-b-rest": [36, 43],
   "t-schooldesk": [25, 32],
   "t-laptop-side": [15, 17],
   "arcade": [38, 56],
