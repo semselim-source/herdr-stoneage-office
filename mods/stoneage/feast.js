@@ -22,6 +22,15 @@ export function ring(n, cx, cy, rx, ry) {
   });
 }
 
+// n places on the front half of that ellipse, left to right: for a grill against the wall, with nobody behind it.
+export function arc(n, cx, cy, rx, ry) {
+  return Array.from({ length: n }, (_, k) => {
+    const ang = Math.PI * (1 - (n > 1 ? k / (n - 1) : 0.25));
+    const x = cx + Math.cos(ang) * rx, y = cy + Math.sin(ang) * ry;
+    return { x, y, face: x < cx ? 1 : -1 };
+  });
+}
+
 // The next phase. s: { now, allThere, stage (grill), guestsOut }.
 export function nextPhase(f, s) {
   if (f.phase === "gather" && (s.allThere || s.now - f.start >= GATHER_MAX)) return "eat";

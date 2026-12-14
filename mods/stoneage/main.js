@@ -38,6 +38,7 @@ const WEATHER = false;
 // Walking speeds in sprite px per ms, times the scene scale (A.S): the same pace at every window size. Each is
 // what its walk cycle's planted foot covers (art-src/walksheet.py and, for four legs, quadwalk.py: travel per frame / frame time), so feet don't skate.
 const pace = (v) => v * A.S;
+const SEAT_SPOT = /^(desk$|couch$|class-|nest-|dock$|door$)/; // walk goals that lie inside a piece of furniture on purpose
 const WALK = 0.042, CAT_WALK = 0.0219, PET_WALK = { mammoth: 0.0167, baby: 0.0096 }, TORTOISE_WALK = 0.0107;
 // The lab's machines stand in the machine corner and act out their real state, read every 30 s
 // by a read-only probe in the lab repo (GPU use, loaded models, TAMGA reachable, backup window).
@@ -401,13 +402,16 @@ export default class Office extends View {
   walk(key, spot, x, y, speed, cx, start, hop) {
     const now = Date.now();
     let at = this.at[key];
+    const F = this.floor;
+    // only seats (a chair, the couch, the nest, the hut) are goals inside furniture; any other place to stand moves
+    // to the open floor beside it (a chat spot by the jar that falls into the stone tower)
+    if (F && !hop && !SEAT_SPOT.test(spot)) ({ x, y } = F.standAt(x, y));
     const waitOver = at?.waitUntil && now >= at.waitUntil;
     // Requested destination (gx, gy) vs actual one (ex, ey): `alt` while the walker had to stop somewhere else (the
     // seat was taken, the way in blocked). Someone on an alternate spot keeps trying for the real one every 1.5 s.
     const retryAlt = at?.alt && now >= at.until && now - (at.altTry ?? 0) > 1500;
     if (at && at.spot === spot && at.gx === x && at.gy === y && !waitOver && !retryAlt) return this.leg(at, now, cx);
     if (retryAlt) at.altTry = now;
-    const F = this.floor;
     const others = this.others(key, now);
     // Seat reservation: a goal inside a piece of furniture is a seat; it is claimed before setting off, and while
     // somebody else holds it this walker waits (never two heading for one seat). Anywhere else releases its seat.
@@ -434,11 +438,11 @@ export default class Office extends View {
       at = this.at[key] = { spot, gx: x, gy: y, ex: end.x, ey: end.y, hop, pts: [{ x: end.x, y: end.y, t: 0, top: Boolean(hop) }], until: 0, face: 1, alt };
       return this.leg(at, now, cx);
     }
-    const fresh = !at;
+    const fresh = !at || Boolean(at.outside); // (outside: came to the door, no way in yet)
     // New arrivals come through the door one at a time (~0.9 s apart), so two never appear on the same spot.
     let t0 = now;
     if (fresh) { t0 = Math.max(now + 80, this.doorSlot ?? 0); this.doorSlot = t0 + 900; }
-    let from = at ? this.posOf(at, now) : { x: start.x, y: start.y };
+    let from = at && !fresh ? this.posOf(at, now) : { x: start?.x ?? at.pts[0].x, y: start?.y ?? at.pts[0].y };
     const lead = [];
     if (at?.hop && Math.abs(from.y - at.hop.y) < 1) {
       // Down from the desk first, back to where the jump started.
@@ -447,7 +451,7 @@ export default class Office extends View {
     }
     const tStart = lead.length ? t0 + 350 : t0;
     let pts = null;
-    let goal = { x, y };
+    let goal = { x, y }, why = null; // (why: shown by the 🐞 view beside someone who waits)
     try {
       if (F) {
         // Rule: nobody walks through anybody, and nobody ends up standing inside someone else.
@@ -458,14 +462,14 @@ export default class Office extends View {
         pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still,
           Math.min(40, 10 * (at?.cuts ?? 0)));
       }
-    } catch { pts = null; }
+    } catch (e) { pts = null; why = e.message; }
     if (F && pts && at) at.cuts = 0;
     // (a search cut short by time counts towards more time next try; after 5 such cuts it is a real failure)
     if (F && !pts && F.fail === "busy" && F.timeCut && at) at.cuts = (at.cuts ?? 0) + 1;
     if (F && !pts && F.fail === "busy" && at && (at.cuts ?? 0) <= 5) {
       // Not this walker's failure: the frame's planning budget went to walkers planned before it. Try again in the
       // next frames without counting a failed attempt (counted failures send it to an alternative spot).
-      at.waitUntil = now + 120; at.gx = x; at.gy = y; at.spot = spot;
+      at.waitUntil = now + 120; if (at.outside) at.hiddenUntil = now + 400; at.gx = x; at.gy = y; at.spot = spot;
       cx.timer.after(140, (cx) => cx.notify());
       return this.leg(at, now, cx);
     }
@@ -478,12 +482,14 @@ export default class Office extends View {
         const alt = F.openSpotNear({ x, y: F.clampY(y) }, others.taken);
         const p2 = alt && F.plan({ x: from.x, y: F.clampY(from.y) }, alt, speed, tStart, others.movers, others.still);
         if (p2) {
-          at = this.at[key] = { spot, gx: x, gy: y, ex: alt.x, ey: alt.y, pts: [...lead, ...p2], until: p2[p2.length - 1].t, face: at?.face ?? 1, alt: true };
+          at = this.at[key] = { spot, gx: x, gy: y, ex: alt.x, ey: alt.y, pts: [...lead, ...p2], until: p2[p2.length - 1].t, face: at?.face ?? 1, alt: true, hiddenUntil: fresh ? t0 : 0 };
           return this.leg(at, now, cx);
         }
       }
       const here = { x: from.x, y: from.y, t: now };
-      at = this.at[key] = { spot, gx: x, gy: y, hop: at?.hop, pts: [...lead, here], until: 0, face: at?.face ?? 1, waitUntil: now + 1200, waits };
+      at = this.at[key] = { spot, gx: x, gy: y, hop: at?.hop, pts: [...lead, here], until: 0, face: at?.face ?? 1, waitUntil: now + 1200, waits, why: why ?? F.fail, cuts: at?.cuts,
+        // a newcomer with no way in yet waits outside: unseen, and not standing in the doorway in everybody's way
+        outside: fresh, hiddenUntil: fresh ? now + 1600 : 0 };
       cx.timer.after(1250, (cx) => cx.notify());
       return this.leg(at, now, cx);
     }
@@ -507,7 +513,7 @@ export default class Office extends View {
   others(key, now) {
     const movers = [], still = [], taken = [];
     for (const [k, o] of Object.entries(this.at)) {
-      if (k === key || !o.pts || o.hop && now >= o.until) continue; // (a cat asleep up on a desk is not in the way)
+      if (k === key || !o.pts || o.outside || o.hop && now >= o.until) continue; // (a cat asleep up on a desk is not in the way)
       const end = o.pts[o.pts.length - 1];
       if (now < o.until) { movers.push({ pts: o.pts }); taken.push({ x: end.x, y: end.y }); }
       else { const p = { x: end.x, y: end.y }; still.push(p); taken.push(p); }
@@ -570,8 +576,11 @@ export default class Office extends View {
   buildFloor(g, W, H, here, all, deskCount) {
     const S = g.S;
     const F = new Floor(W, g.door.y - 2 * S, H - 2 * S, 3 * S, 11 * S, 5 * S); // personal space: 22 px across, 10 px in depth
-    const padX = 5 * S, padY = PAD_Y * S;
-    const put = (x, w, base, depth, shadow) => F.put(x, w, base, depth, padX, padY, shadow);
+    const padX = 7 * S, padY = PAD_Y * S;
+    // Everything behind the corridor stands against the wall: its footprint reaches back to it, so nobody squeezes
+    // through the sliver of floor between a desk or the couch and the wall (they seemed to walk through the piece).
+    const put = (x, w, base, depth, shadow, entry) =>
+      F.put(x, w, base, base <= g.corridor.y0 && entry !== "back" ? Math.max(depth, base - F.top) : depth, padX, padY, shadow, entry);
     // A desk unit: stool + desk, about 11 sprite px deep.
     for (const i of g.deskIdx) {
       const d = g.deskPos(i);
@@ -590,7 +599,9 @@ export default class Office extends View {
     prop("umbrellas", A.w("umbrellas"), DEPTH.umbrellas * S);
     if (A.SIZE["hearth"]) prop("hearth", A.w("hearth"), DEPTH.hearth * S);
     // the classroom: each school desk with its seat (the seat is a goal inside it, so it is reserved like a desk's)
-    for (const c of g.classroom ?? []) put(c.x + 2 * S, 38 * S, c.y, 9 * S);
+    // (the front row stands right before the back row, so the back row is reached from behind)
+    for (const c of g.classroom ?? []) put(c.x + 2 * S, 38 * S, c.y, 9 * S, true, c.back ? "back" : "front");
+    for (const m of this.shroomSpots(g)) put(m.x + 2 * S, A.w("t-glowshrooms") - 4 * S, m.base, DEPTH.shrooms * S, false);
     if (this.machinesOn) for (const m of this.mkeys ?? []) prop(m, A.w(`${m}-idle`) * (g.mScale ?? 1), DEPTH.machine * S);
     for (const a of here) {
       const n = Math.min(3, descendants(all, a.address).length);
@@ -668,9 +679,17 @@ export default class Office extends View {
     const patchY = lane1; // lane 1: the floor patch of window light, close to the wall
     // the water jar stands back, in the first patch of light right of the couch; the stone tower in the next one,
     // with Dino's nest on the tower's right
-    const jarBeam = beams.find((bx) => bx - coolerW / 2 > couchEnd + 24 * S && bx + coolerW / 2 < xM - 20 * S);
+    // Along the wall after the couch: the grill, the stone tower, the water jar (with the nest on its right), as far as
+    // they fit. Decided from the zones alone, never from the windows: the clock and the board hang by the grill and the
+    // windows around them, so a grill placed by the jar (placed by a window) made the furniture hop after a reload.
+    const grillX = couchEnd + 6 * S, grillEnd = grillX + A.w("counter");
+    const towerMid = !compact && grillEnd + treeW + 60 * S + coolerW + nestW + 24 * S <= xM;
+    const grillBack = towerMid || grillEnd + 66 * S + coolerW + 20 * S <= xM;
+    const jarMin = (towerMid ? grillEnd + treeW + 60 * S : grillBack ? grillEnd + 66 * S : couchEnd + 24 * S) + coolerW / 2;
+    const jarMax = xM - (towerMid ? nestW + 24 * S : 20 * S) - coolerW / 2;
+    const jarBeam = beams.find((bx) => bx >= jarMin && bx <= jarMax);
     const towerBeam = jarBeam != null ? beams.find((bx) => bx > jarBeam + 70 * S && bx + treeW / 2 + 2 * S + nestW < xM - cornerPad - 4 * S) : null;
-    const jarX = jarBeam != null ? jarBeam : xS + sw * 0.56;
+    const jarX = jarBeam ?? (grillBack ? Math.max(jarMin, Math.min(jarMax, xS + sw * 0.56)) : xS + sw * 0.56);
     // tower and nest only where they clear the couch (compact strips leave them out)
     let treeX = xM - treeW - 10 * S - cornerPad - nestW - 2 * S;
     if (towerBeam != null) treeX = Math.round(towerBeam - treeW / 2);
@@ -685,8 +704,14 @@ export default class Office extends View {
     // to fall right behind it, hiding whoever stood there)
     const ringLeft = jarX - 62 * S;
     // (and a step clear of the last desk on the left)
-    // lane 4 (social), moved forward as far as its footprint needs to leave the corridor clear
-    place("counter", Math.round(Math.max(xS + 14 * S, Math.min(Math.max(xS + sw * 0.16, couchEnd - 4 * S), ringLeft - A.w("counter") - 6 * S))), baseInFront(L, lane4, DEPTH.counter, S));
+    // Against the wall between the couch and the chat ring where there is room: everyone walks past in front of it.
+    // (In the front lane whoever took the corridor passed behind the bowl and seemed to walk through it.)
+    if (grillBack) place("counter", grillX, backY);
+    // else lane 4 (social), moved forward as far as its footprint needs to leave the corridor clear
+    else place("counter", Math.round(Math.max(xS + 14 * S, Math.min(Math.max(xS + sw * 0.16, couchEnd - 4 * S), ringLeft - A.w("counter") - 6 * S))), baseInFront(L, lane4, DEPTH.counter, S));
+
+    // The stone tower: halfway between the grill and the water jar, against the wall (else it stays right of the jar).
+    if (at.tree != null && towerMid) place("tree", (grillEnd + at.cooler - treeW) / 2, baseBehind(L, patchY, S));
 
     if (this.portraitAt != null) place("birdnest", this.portraitAt + 102, 12 + A.h("w-birdnest"));
     else place("birdnest", Math.round(xS + sw * 0.40), wallBottom - 8 * S);
@@ -712,7 +737,7 @@ export default class Office extends View {
       const n = Math.max(0, Math.min(3, Math.floor((x1c - x0c - 8 * S + gapC) / (unit + gapC))));
       // (the back row reaches into the corridor here: at the room's right end nobody needs to pass through)
       [floorY, floorY - 15 * S].forEach((y, r) => {
-        for (let k = 0; k < n; k++) classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y });
+        for (let k = 0; k < n; k++) classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y, back: r === 1 });
       });
     }
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
@@ -720,7 +745,7 @@ export default class Office extends View {
     if (!compact && A.SIZE["palm"] && !(this.machinesOn && !plan.machinesCompact)) place("plantS", Math.round(W - A.w("palm") * 0.4 - 8 * S), backY - 12 * S);
     return {
       P, S, floorY, backY, midY, wallBottom, wallBase, lanes: L.lanes, corridor: L.corridor, slot: colW, x0: xA, deskPos, seat, deskRect, at, base, mScale,
-      deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, classroom, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
+      grillBack, deskIdx, page, pages, perPage, compact, machinesCompact: plan.machinesCompact, classroom, plateMax: plan.plateMax, mSlot, tabletsX: plan.tabletsX,
       deskCenter: (i) => deskPos(i).x + unitW / 2,
       zones: { xA, xS, xM }, nestByPortrait: this.portraitAt != null,
       zoneX: at.counter, coolerX: at.cooler, couchX: at.couch, doorX: at.door, start: 0, end: W,
@@ -892,6 +917,11 @@ export default class Office extends View {
 
   // Lines go out one by one (each after its delay): into the channel log (shared with the stoneage-irc window)
   // and as a speech bubble over the speaker for a few seconds.
+  // Where somebody serves themselves at the grill: at its left, or before its left side when it stands by the wall.
+  grillSide(g) {
+    return g.grillBack ? { x: g.zoneX - 2 * g.S, y: g.base.counter + 6 * g.S } : { x: g.zoneX - 12 * g.S, y: g.base.counter };
+  }
+
   // A standing spot behind the grill (it would hide whoever stands there) moves to the grill's right.
   clearOfGrill(g, x, y) {
     const S = g.S, gx = g.at.counter, gw = A.SIZE["counter"] ? A.w("counter") : 0;
@@ -1323,7 +1353,7 @@ export default class Office extends View {
     const all = [...people, ...guests.map((w) => `guest:${w}`)];
     const F = this.floor;
     // (a place that falls inside a piece of furniture — the couch, the jar — moves to the nearest open floor)
-    const spots = FEAST.ring(all.length, ringC.x, ringC.y, Math.max(60, 14 * all.length) * S, 18 * S).map((p) => {
+    const spots = (g.grillBack ? FEAST.arc : FEAST.ring)(all.length, ringC.x, ringC.y, Math.max(60, 14 * all.length) * S, 18 * S).map((p) => {
       if (!F) return p;
       const q = { x: p.x, y: F.clampY(p.y) };
       return F.freeAt(q.x, q.y, []) ? { ...q, face: p.face } : { ...(F.openSpotNear(q, []) ?? q), face: p.face };
@@ -1419,6 +1449,7 @@ export default class Office extends View {
     for (const r of F?.rects ?? []) els.push(box(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0).border_1().border_color("#ff5a5a"));
     // walking paths: dots along what is still ahead of each walker, and their goal
     for (const [k, o] of Object.entries(this.at)) {
+      if (o?.pts && o.waitUntil) { const p = this.posOf(o, now); els.push(tag(p.x - 20, p.y + 2, `${k.slice(-14)} → ${o.spot}: ${o.why ?? "busy"} ×${o.waits ?? 0}`, "#ff8a8a")); }
       if (!o?.pts || now >= o.until) continue;
       const pts = o.pts.filter((p) => p.t >= now);
       let prev = this.posOf(o, now), n = 0;
@@ -2023,7 +2054,11 @@ export default class Office extends View {
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
     const floorKey = cacheKey + "|" + here.map((a) => `${this.desk[a.address]}:${Math.min(3, descendants(all, a.address).length)}`).join(",");
-    if (this.floorCache?.key !== floorKey) this.floorCache = { key: floorKey, F: this.buildFloor(g, W, H, here, all, deskCount) };
+    if (this.floorCache?.key !== floorKey) {
+      this.floorCache = { key: floorKey, F: this.buildFloor(g, W, H, here, all, deskCount) };
+      // furniture came or moved (a class desk, interns): whoever's way now runs through it walks around instead
+      for (const o of Object.values(this.at)) if (o.pts && !o.hop && now < o.until && this.floorCache.F.crossesFurniture(o.pts, now)) o.gx = NaN;
+    }
     this.floor = this.floorCache.F;
     // planning budget for this render: 16000 A* steps and 12 ms over all walkers. (Herdr's script engine runs the
     // planner ~30x slower than node: a walk across the room plans in 7-10 ms here. A 4 ms limit, set from node
@@ -2080,7 +2115,7 @@ export default class Office extends View {
     // walks in with a fresh lamb, puts it on the spit and walks out again.
     const party = this.party;
     const pizzaHere = Boolean(party);
-    const counter = { x: g.zoneX - 10 * S, y: g.base.counter };
+    const counter = this.grillSide(g);
     this.hereNow = here;
     let gr = this.grillNow(now, cx);
     // At the feast everyone tears a bite off every EAT_TIME / 3 (only cooked meat).
@@ -2116,10 +2151,13 @@ export default class Office extends View {
     const ringC = pizzaHere ? { x: g.zoneX + A.w("counter") / 2, y: g.base.counter, front: false }
       : { x: g.coolerX + A.w("cooler") / 2, y: g.base.cooler, front: true };
     const nC = Math.max(4, chatters.length);
+    const arc = pizzaHere && g.grillBack ? FEAST.arc(chatters.length, ringC.x, ringC.y, 60 * S, 18 * S) : null;
     chatters.forEach((a, k) => {
+      if (arc) { place[a.address] = { spot: "pizza", ...arc[k] }; return; }
       // a full, roomy ring (front and back of the jar, or round the grill): evenly spaced, starting front-left;
       // whoever stands behind is partly behind the jar, as in 2.5D
-      const ang = Math.PI * 0.75 + (2 * Math.PI * k) / nC;
+      // (up to four: either side of the jar first, every place at its own x, so nobody stands hidden behind another)
+      const ang = chatters.length <= 4 ? Math.PI * [0.75, 0.25, 1.05, -0.05][k] : Math.PI * 0.9 + (2 * Math.PI * k) / nC;
       // (wider while a game is on, so the onlookers stand clear of the two players at the jar's front)
       const x = this.clearOfGrill(g, ringC.x + Math.cos(ang) * (game ? 84 : 60) * S, ringC.y + Math.sin(ang) * (game ? 20 : 16) * S);
       const y = ringC.y + Math.sin(ang) * (game ? 20 : 16) * S;
@@ -2137,7 +2175,7 @@ export default class Office extends View {
         const sat = this.at[sn.addr];
         if (sat?.spot === "pizza" && now >= sat.until && !sat.waitUntil && now >= sn.until) { this.bite(now); this.snack = null; }
         else {
-          place[sn.addr] = { spot: "pizza", x: g.zoneX - 12 * S, y: g.base.counter, face: 1 };
+          place[sn.addr] = { spot: "pizza", ...this.grillSide(g), face: 1 };
           this.wakeAt("snack", Math.max(sn.until, now + 1000), cx);
         }
       }
@@ -2177,7 +2215,9 @@ export default class Office extends View {
       const arrived = reached(at, now);
       const seated = at.spot === "desk" && arrived;
       // On the couch they sit ON it: drawn over the couch (whose front edge is the floor line), not behind it.
-      const onCouch = at.spot === "couch" && arrived;
+      // (also on the last step onto it and the first one off it: nobody is ever behind the couch, it stands by the wall)
+      const onCouch = (at.spot === "couch" && arrived) || (at.cy <= g.base.couch && at.cy > g.base.couch - DEPTH.couch * S
+        && [at.x, at.fromX].some((x) => x > g.couchX && x < g.couchX + A.w("couch-lavender")));
       return {
         y: seated ? g.deskPos(this.desk[a.address]).y + 0.1 : onCouch ? g.base.couch + 0.2 : at.cy + 0.1, back: g.deskPos(this.desk[a.address]).back, seated, desk: this.desk[a.address],
         sitting: seated && sits(a.status),
@@ -2641,7 +2681,7 @@ export default class Office extends View {
     }
     if (g.at.hearth != null) {
       const w = A.w("hearth"), h = A.h("hearth");
-      out.push({ x: g.at.hearth + w * 0.45, y: g.base.hearth - h * 0.3, floor: g.base.hearth + 3 * S, r: 26 * S, k: 1.2 });
+      out.push({ x: g.at.hearth + w * 0.45, y: g.base.hearth - h * 0.3, floor: g.base.hearth + 3 * S, r: 26 * S, k: 0.7 });
     }
     const kx = g.at["m-tengri"];
     if (kx != null) {
@@ -3228,7 +3268,7 @@ export default class Office extends View {
         delete this.leaving[k]; delete this.at[key]; delete this.leftAt[k]; return [];
       }
       const face = at.face ?? -1;
-      return [{ y: at.cy + 0.1, el: this.walkerBox(`leave-${k}`, at).children([A.actor(who, this.walkAnim(`p-${who}-`, at, face < 0 ? "-l" : "")), ...(k.startsWith("orca:") || k.startsWith("shell:") ? [] : [this.carried("t-plantbox", face)])]) }];
+      return [{ y: at.cy + 0.1, el: this.walkerBox(`leave-${k}`, at).children([A.actor(who, now < at.until ? this.walkAnim(`p-${who}-`, at, face < 0 ? "-l" : "") : "stand"), ...(k.startsWith("orca:") || k.startsWith("shell:") ? [] : [this.carried("t-plantbox", face)])]) }];
     });
   }
 
@@ -3296,7 +3336,7 @@ export default class Office extends View {
   person(a, at, g, placeFace, tab, alarmed) {
     const S = g.S;
     const who = this.who[a.address];
-    const napping = at.spot === "couch" && !at.alt; // (beside a taken couch seat they stand and wait)
+    const napping = at.spot === "couch" && !at.alt && !at.waitUntil; // (beside a taken couch seat they stand and wait)
     const walking = Date.now() < at.until;
     const face = walking ? at.face ?? 1 : placeFace;
     const st = a.status;
@@ -3307,7 +3347,7 @@ export default class Office extends View {
     const pf = !walking ? this.fxFor(`p:${a.address}`) : null;
     // Typing only at one's own desk. Anyone standing elsewhere (the game at the jar, beside a taken seat, waiting
     // for a way) holds a mug like the people chatting at the jar — never typing in mid-air.
-    const atDesk = at.spot === "desk";
+    const atDesk = at.spot === "desk" && reached(at, Date.now());
     const G = this.rps, rpsWinner = at.spot === "rps" && G && G.winner === a.address && ["loser", "final"].includes(G.phase);
     const beingWoken = this.rps?.lift?.who === a.address && this.rps.lift.stage === "wake"; // (gets up on the couch)
     let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}`

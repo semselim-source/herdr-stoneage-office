@@ -30,8 +30,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
   - zone widths come from `layout.js` (`planZones`): real sprite widths, minimum and preferred widths per zone, desks paged when they do not fit (`◀ masa 1/2 ▶`).
 - **Social (gets what is left; it runs to the right wall when there is no machine corner):**
   - a log couch with fur cushions, parallel to the back wall and right against it;
-  - a painted water jar on a tiger rug, and the stone cat tower with an egg in its nest, each standing in a patch of window daylight (the patches follow the windows); the baby dino's nest on the tower's right;
-  - the grill on wheels at the front left, in front of the corridor and clear of the jar's chat ring (no one can stand hidden behind it).
+  - along the wall right of the couch: the grill on wheels, the stone cat tower with an egg in its nest, a painted water jar on a tiger rug in a patch of window daylight, and the baby dino's nest. The tower stands halfway between grill and jar. Everyone walks past in front of them. (Where the strip is too narrow, the tower goes right of the jar, then the grill to the front lane.)
 - **Machines (optional, see Watch out):**
   - TULPAR, a raptor in a treadmill wheel;
   - TENGRI, a domed kiln with a face;
@@ -39,7 +38,7 @@ The layout `layouts/stoneage.json` (title "Taş Devri Ofisi", preview `layouts/s
 
   The three stand side by side in the last row, against the back wall, each with a stone tablet caption above it. They are drawn in the school desks' projection: the front flat to the viewer and parallel to the wall, the depth running back up-right at 45 degrees. The wall's windows and pictures keep clear of them. The body is the same size in every state; pictures that reach beyond it (the drinking raptor, the overload flames) are offset by `MACHINE_SHIFT` in `main.js`. Without a machine corner a tall palm in a stone pot stands there instead.
 
-**Depth lanes** (`layout.js` `planLanes`): five equally spaced reference lines from the wall to the front row, computed from the floor's depth (at 320 px: y = 209, 229, 250, 270, 290). 1 wall-side objects; 2 rear desks, couch, machines; 3 the walking corridor, which no solid footprint may reach into (bases are clamped from the real footprint depths in `layout.js` `DEPTH`); 4 social (the grill); 5 front desks. On a shallow floor lane 1 moves nearer the wall so the lanes still span 40 sprite px. They are references, not tracks: walkers move freely over the whole floor, diagonals included.
+**Depth lanes** (`layout.js` `planLanes`): five equally spaced reference lines from the wall to the front row, computed from the floor's depth (at 320 px: y = 209, 229, 250, 270, 290). 1 wall-side objects; 2 rear desks, couch, machines; 3 the walking corridor, which no solid footprint may reach into (bases are clamped from the real footprint depths in `layout.js` `DEPTH`); 4 social (the grill, only where it finds no room by the wall); 5 front desks. On a shallow floor lane 1 moves nearer the wall so the lanes still span 40 sprite px. Everything behind the corridor has a footprint that reaches back to the wall, so nobody squeezes through behind it. They are references, not tracks: walkers move freely over the whole floor, diagonals included.
 
 **On the wall** (all flat front views):
 - a log beam along the ceiling with ivy hanging from it;
@@ -142,7 +141,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - **Mod `stoneage`** (`mod.json`: `{ "place": "none", "title": "Tas Devri Ofisi" }`):
   - `main.js`: the scene. Seats agents by address; tracks status times; computes the geometry (`geometry()`, zones, desks `D2 = {unit 52, deskX 1, w 35, h 46, surface 20, seat 37, stool 44.5, lift 3, span 51, screens}`, where `screens` holds the middle and half width of each desk's slanted screen); runs walkers, grill, bird, critters, toddler, courier, Orca visitors and the machine corner; `render()`.
   - `layout.js`: `planZones` / `minWidth`, the constraint zone layout (pure, tested).
-  - `nav.js`: `Floor`, an A* depth grid with inflated footprints and a seat way-in corridor. Walks are checked exactly in space and time against everyone walking (`sweep`: no sampling) and standing; paths collapse to corners before smoothing; `reached()` is the one arrival test (an alternative spot is not arrival); a per-frame planning budget in steps and milliseconds of planning time, with failures labelled `busy` / `occupied` / `nopath` / `blocked`.
+  - `nav.js`: `Floor`, an A* depth grid with inflated footprints and a seat way-in corridor. Walks are checked exactly in space and time against everyone walking (`sweep`: no sampling) and standing; paths collapse to corners before smoothing; `reached()` is the one arrival test (an alternative spot is not arrival); a per-frame planning budget in steps and milliseconds of planning time, with failures labelled `busy` / `occupied` / `nopath` / `blocked` (the 🐞 view shows them beside anyone who waits). The search leans towards its goal (`EAGER`), so a walk across the room looks at ~300 cells. Goals that fall inside furniture move to open floor (`standAt`), except real seats; walkers re-plan when furniture appears in their way (`crossesFurniture`).
   - `seats.js`: seat reservations (claimed before setting off, one per walker).
   - `depth.js`: stable ground-depth draw order and the moment a walker crosses another thing's depth.
   - `light.js` + `daylight.js`: the only light code. `backLight` (window shafts, dust motes, moonlight, the strip's dark ends) behind people; `lightLayer` (AO, veil, moonlit views, torches, fire, monitor glow) above them. `daylight.js` is the pure time-of-day table.
@@ -173,6 +172,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `dehalo.sh` removes leftover background around generated frames.
   - `door_day.sh` makes the daytime doors (`door-day`, `door-open-day`) from the built door sprites: it mirrors the left pillar over the torch side and hangs the unlit torch (`w-torch-off`) there. Re-run it after rebuilding the doors or the torch.
   - `ART-DIRECTION.md` holds the style rules and prompt prefix.
+  - `hearth.sh` lights the fireplace beside the door: the grill's own flames inside the drawn stones (front parallel to the back wall, like the kiln), over a flickering glow.
   - `deskscreen.py` finds the dark glass on each built desk and paints the slanted screen pictures on it (`desk-ang-<a|b>-<code|alert|done|rest>`: running code, red `!`, green tick, sleeping screen). Run it after `build_props.py`, then `apply_sizes.py`, `mirror_props.sh` and `stills.sh`; it prints the `screens` numbers for `main.js`.
   - `typeside.py` makes the seated typing loops from one drawn side-view pose per person (`typing/<who>.png`, not in this repo): the forearms hinge at the elbow on the sprite's own pixel grid and strike the keys in turns, the head nods now and then.
   - `mirror_props.sh` makes the mirrored copies of the desks, stools and rugs (the scene uses the stool's); `stills.sh` the first-frame stills for reduced motion.

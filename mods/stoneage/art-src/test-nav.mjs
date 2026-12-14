@@ -227,5 +227,37 @@ const mk = () => new Floor(800, 100, 300, 6, 22, 10);
   ok(d < 12 + 26 + 8, `six long walks in one frame share 38 ms (took ${d.toFixed(1)} ms)`);
   ok(H.fail === "busy" && !H.timeCut, "a walker with no time left is told to try again, not counted as cut");
 }
+// 12. a walk across the whole room looks at few cells (Herdr's script engine is ~30x slower than node) and stays short
+{
+  const F = new Floor(1800, 216, 316, 6, 22, 10);
+  for (const [x, y] of [[264, 229], [394, 290], [524, 229], [654, 290], [770, 217], [958, 229]]) F.put(x, 100, y, 22, 14, 4);
+  F.frame(16000, 1e9);
+  const p = F.plan({ x: 106, y: 220 }, { x: 1700, y: 300 }, 0.084, 0);
+  let len = 0; for (let k = 1; p && k < p.length; k++) len += Math.hypot(p[k].x - p[k - 1].x, p[k].y - p[k - 1].y);
+  ok(p && 16000 - F.budget < 800, `a long walk needs under 800 steps (${16000 - F.budget})`);
+  ok(p && len < Math.hypot(1594, 80) * 1.05, `and is at most 5 % longer than the straight line (${len.toFixed(0)})`);
+}
+// 13. a seat reached from behind (entry "back"), with another desk right in front of it
+{
+  const F = mk();
+  F.put(300, 80, 200, 18, 14, 4, true, "back"); F.put(300, 80, 226, 18, 14, 4);
+  const p = F.plan({ x: 100, y: 250 }, { x: 350, y: 200 }, 0.16, 0);
+  ok(p, "the back seat has a way in");
+  ok(p && p[p.length - 2].y < 178, "…from behind");
+  ok(F.plan({ x: 350, y: 200 }, { x: 100, y: 250 }, 0.16, 0), "…and a way out");
+}
+// 14. places to stand are off the furniture; a path the furniture moved into is noticed
+{
+  const F = mk(), q0 = { x: 340, y: 195 };
+  const path = F.plan({ x: 100, y: 195 }, { x: 600, y: 195 }, 0.16, 0);
+  ok(!F.crossesFurniture(path, 0), "an empty floor crosses nothing");
+  F.put(300, 80, 200, 22, 10, 4);
+  const q = F.standAt(q0.x, q0.y);
+  ok(F.freeAt(q.x, q.y, []), "a spot inside a desk moves to open floor");
+  ok(F.standAt(50, 250).x === 50, "an open spot stays");
+  ok(F.crossesFurniture(path, 0), "a desk put in the way is noticed");
+  ok(!F.crossesFurniture(path, path[path.length - 1].t - 100), "…not once it has been passed");
+  ok(!F.crossesFurniture([{ x: 340, y: 198, t: 0 }, { x: 340, y: 260, t: 900 }], 0), "leaving one's own seat is fine");
+}
 console.log(fails ? `${fails} failures` : "nav ok");
 process.exit(fails ? 1 : 0);

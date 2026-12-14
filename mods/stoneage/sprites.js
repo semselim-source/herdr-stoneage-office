@@ -128,7 +128,7 @@ export const SIZE = {
   "rug-rust": [58, 20],
   "t-clutter-books": [15, 13],
   "t-clutter-star": [15, 14],
-  "hearth": [42, 39],
+  "hearth": [42, 36],
   "w-banner-hand": [19, 34],
   "w-banner-sun": [19, 34],
   "w-alarmbird": [31, 46],

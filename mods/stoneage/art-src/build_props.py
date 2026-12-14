@@ -150,7 +150,7 @@ def build(name, src, axis, px):
         outs = []
         for i, f in enumerate(fs):
             o = os.path.join(tmp, f"o-{i:03d}.png")
-            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", palette=fire_palette() if name.startswith("m-tengri") else None); outs.append(o)
+            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", palette=fire_palette() if name.startswith("m-tengri") or name == "hearth" else None); outs.append(o)
         if delays:
             args = ["img2webp", "-loop", "0", "-lossless"]
             for o, d in zip(outs, delays): args += ["-d", str(d), o]

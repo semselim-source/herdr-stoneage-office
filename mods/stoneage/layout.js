@@ -96,7 +96,7 @@ export const LANE_SPAN = 40;      // sprite px between lane 1 and lane 5 at leas
 export const PAD_Y = 2;           // sprite px every footprint is grown by in depth (nav: walkers keep this far)
 export const PERSON_RY = 5;       // sprite px: a walker's half-depth (nav ry)
 // Footprint depths (sprite px, from the piece's base up), shared by the collision grid and the tests.
-export const DEPTH = { desk: 11, counter: 8, cooler: 6, couch: 11, tree: 6, dinonest: 5, tortoisehome: 10,
+export const DEPTH = { desk: 11, counter: 16, shrooms: 5, cooler: 6, couch: 11, tree: 6, dinonest: 5, tortoisehome: 10,
   plantL: 5, plantS: 5, umbrellas: 4, hearth: 9, machine: 10, interns: 4 };
 
 export function planLanes({ wallBottom, floorY, S }) {

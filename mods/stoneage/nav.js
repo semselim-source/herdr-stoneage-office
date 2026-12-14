@@ -39,6 +39,11 @@ const inside = (r, x, y) => r && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y
 // still trying for it). Interactions (sit, type, deliver, spray, leave) start only when this is true.
 export const reached = (at, now) => Boolean(at) && now >= at.until && !at.waitUntil && !at.alt;
 
+// How strongly the search heads for its goal (1 = the exactly shortest path). Herdr's script engine is slow: at 1 a walk
+// across the whole room looked at ~4000 cells, ran out of its frame's time again and again, and the walker stood
+// still. At 1.3 it looks at a fraction of them and the path is at most a few percent longer (test-nav.mjs, 12).
+const EAGER = 1.3;
+
 export class Floor {
   // W wide, walkable from y = top (back) to y = bottom (front), in square cells `cell` px.
   // rx/ry: how close (px) two people may get, sideways and in depth.
@@ -76,9 +81,10 @@ export class Floor {
   clampY(y) { return Math.min(this.bottom - 1, Math.max(this.top + 1, y)); }
 
   // A piece of furniture standing on `base` (its front edge), `w` wide, `depth` px deep; walkers keep `pad` px away.
-  put(x, w, base, depth, padX, padY, shadow = true) {
+  // entry "back": its seat is reached from behind instead of from the front edge (something stands right in front).
+  put(x, w, base, depth, padX, padY, shadow = true, entry = "front") {
     if (shadow) this.props.push({ x, w, base, depth });
-    const r = { x0: x - padX, x1: x + w + padX, y0: base - depth - padY, y1: base + padY };
+    const r = { x0: x - padX, x1: x + w + padX, y0: base - depth - padY, y1: base + padY, entry };
     this.rects.push(r);
     if (r.y1 < this.top || r.y0 > this.bottom) return;
     for (let row = this.row(r.y0); row <= this.row(r.y1); row++)
@@ -169,6 +175,32 @@ export class Floor {
     return null;
   }
 
+  // A place to stand, off every piece of furniture: the point itself on open floor, else the nearest open floor.
+  // (Only depends on the furniture, so it is the same on every frame.)
+  standAt(x, y) {
+    const p = { x, y: this.clampY(y) };
+    return this.freeAt(p.x, p.y, []) ? { x, y } : this.openSpotNear(p, []) ?? { x, y };
+  }
+
+  // Whether the rest of a timed path (from `now` on) runs through furniture other than the pieces it starts or ends
+  // in: the furniture changed after the path was planned (a class desk, somebody's interns).
+  crossesFurniture(pts, now) {
+    const a = Floor.pos(pts, now), end = pts[pts.length - 1];
+    const solid = this.rects.filter((r) => !inside(r, a.x, this.clampY(a.y)) && !inside(r, end.x, this.clampY(end.y)));
+    if (!solid.length) return false;
+    let p = a;
+    for (const q of pts) {
+      if (q.t <= now) continue;
+      const n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / (this.cell / 2)));
+      for (let k = 1; k <= n; k++) {
+        const x = p.x + ((q.x - p.x) * k) / n, y = p.y + ((q.y - p.y) * k) / n;
+        if (solid.some((r) => inside(r, x, y))) return true;
+      }
+      p = q;
+    }
+    return false;
+  }
+
   // The goal itself if nobody is standing there, else the nearest free spot around it (people never share a spot).
   freeSpot(to, still) {
     const own = this.rects.filter((r) => inside(r, to.x, to.y));
@@ -203,12 +235,13 @@ export class Floor {
       }
     };
     // Getting into a chair or onto the couch (or out of it): only a narrow way in, straight from the front edge
-    // of that piece to the seat. The rest of it (the desk itself, the neighbours' desks) stays solid.
+    // of that piece to the seat (or from its back edge: put()'s `entry`). The rest of it (the desk itself, the neighbours' desks) stays solid.
     for (const p of [from, to]) {
       const r = this.rects.find((r) => inside(r, p.x, p.y));
       if (!r) continue;
-      const r1 = this.row(r.y1 + cell), c1 = this.col(p.x + cell);
-      for (let rr = this.row(p.y - cell); rr <= r1; rr++) for (let c = this.col(p.x - cell); c <= c1; c++) {
+      const back = r.entry === "back";
+      const r1 = this.row(back ? p.y : r.y1 + cell), c1 = this.col(p.x + cell);
+      for (let rr = this.row(back ? r.y0 - cell : p.y - cell); rr <= r1; rr++) for (let c = this.col(p.x - cell); c <= c1; c++) {
         const x = (c + 0.5) * cell, y = this.top + (rr + 0.5) * cell;
         if (this.rects.some((o) => o !== r && inside(o, x, y))) continue; // (a neighbour's desk stays solid)
         pass[rr * C + c] = 1;
@@ -286,7 +319,7 @@ export class Floor {
     const gc = goal % C, gr = (goal / C) | 0;
     const h = (c, r) => {
       const dx = Math.abs(c - gc), dy = Math.abs(r - gr);
-      return (Math.max(dx, dy) + 0.41421356 * Math.min(dx, dy)) * cell;
+      return (Math.max(dx, dy) + 0.41421356 * Math.min(dx, dy)) * cell * EAGER;
     };
     const g = new Float64Array(N).fill(Infinity);
     const prev = new Int32Array(N).fill(-1);
