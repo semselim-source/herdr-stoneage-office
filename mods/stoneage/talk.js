@@ -5,6 +5,7 @@
 
 // Who is who: IRC nick, mode by seniority (@ op, % half-op, + voice: by seniority), nick color, temperament.
 export const PEOPLE = {
+  patron: { nick: "Patron", mode: "~", color: "#a3161d", mood: "yeni yönetici: işi böler, dağıtır, teslimde kontrol eder; kravatıyla gurur duyar" },
   sef: { nick: "Şef", mode: "@", color: "#c0392b", mood: "sakin lider, baba esprileri yapar, biraz kendini beğenmiş" },
   kodcu: { nick: "Kodcu", mode: "%", color: "#2c3e9e", mood: "huysuz mükemmeliyetçi, Şef'i kıskanır, sabote etmeye çalışır (hep başarısız)" },
   yerli: { nick: "Yerli", mode: "+", color: "#1e8449", mood: "sevimli ve neşeli, yerel olmakla övünür (bulut yok, fatura yok)" },
@@ -21,6 +22,14 @@ export const PEOPLE = {
 
 // Lines: "text" is said by the speaker; "/me text" is an action. {b} is the other person, {a} the speaker.
 const IDLE = {
+  patron: [
+    "toplantı yok. bunu bir taşa yazsaydınız olurdu zaten 🪨",
+    "{b}, elindeki iş nasıl gidiyor? acele yok. bugün bitsin.",
+    "/me kravatını düzeltip kanbana bakıyor 👔",
+    "büyük işi küçük taşlara bölün, herkes birini taşısın",
+    "/me gözlüğünü silip rapora bir daha bakıyor 👓",
+    "önce test, sonra mangal. bu sırayla 🍖",
+  ],
   sef: [
     "bugün kimse prod'a dokunmasın, taşlar daha soğumadı",
     "neden mağara adamları hiç test yazmaz? çünkü her şey zaten taş gibi sağlam 🪨",
@@ -60,6 +69,7 @@ const IDLE = {
 };
 
 const REPLY = {
+  patron: ["not aldım {b}, sırada", "/me {b} için başparmağını kaldırıyor 👍", "{b}, bunu iş kartına yaz", "güzel fikir {b}, küçük başlayalım"],
   sef: ["haha, iyiymiş {b}", "{b}, odaklan lütfen 🙂", "not aldım {b}", "/me {b} için baba gülümsemesi takınıyor"],
   kodcu: ["ehh.", "{b}, bu espri derlenmiyor.", "/me gözlerini deviriyor", "kimse sana sormadı {b}", "...tamam bu biraz komikti. biraz."],
   yerli: ["😄😄", "{b} çok tatlısın!", "/me alkışlıyor", "aynen öyle!", "hihi"],
@@ -68,6 +78,7 @@ const REPLY = {
 };
 
 const DONE = {
+  patron: ["kontrol ettim, teslim edildi ✅", "iş tamam. kravat gevşetildi 👔"],
   sef: ["iş bitti. alkış kabul ediyorum 👏", "bir görev daha taşa kazındı ✅"],
   kodcu: ["bitti. ve hatasız. kimse fark etmeyecek tabii.", "/me bitirip kollarını kavuşturuyor"],
   yerli: ["bitirdiiim! 🎉", "yerelde bitti, sıfır kuruş! 🌿"],
@@ -76,7 +87,8 @@ const DONE = {
 };
 
 const BLOCKED = {
-  sef: ["patron, bir onay lazım 🙏", "burada bir karar senin, ben bekliyorum"],
+  patron: ["büyük patron, bu karar sende 🙏", "onayın olmadan adım atmam, bekliyorum"],
+  sef: ["büyük patron, bir onay lazım 🙏", "burada bir karar senin, ben bekliyorum"],
   kodcu: ["beni bekletiyorlar. YİNE.", "onay bekliyorum. sabırla. çok sabırla. 😤"],
   yerli: ["biraz takıldım, yardım eder misin? 🥺", "beklerken çiçekleri suluyorum"],
   kaya: ["NEDEN BEKLİYORUM?! ... tamam sakinim. bekliyorum.", "/me masaya yumruk vuruyor, sonra taşı okşayıp özür diliyor"],
@@ -158,14 +170,14 @@ const ORCA_TAKE = {
   sef: ["bunu ben alayım.", "/me kartı kendi masasına koyuyor"],
 };
 const ORCA_DONE = {
-  kodcu: ["bitti. raporu Şef'in masasına bıraktım. hata yok. tabii ki.", "/me tableti Şef'in masasına sertçe bırakıyor"],
-  yerli: ["bitirdim! sıfır bulut tokeni 🌿✨", "/me tableti Şef'e uzatıp gülümsüyor"],
+  kodcu: ["bitti. raporu Patron'un masasına bıraktım. hata yok. tabii ki.", "/me tableti Patron'un masasına sertçe bırakıyor"],
+  yerli: ["bitirdim! sıfır bulut tokeni 🌿✨", "/me tableti Patron'a uzatıp gülümsüyor"],
   kaya: ["BİTTİ! şimdi yemek var mı?", "/me tableti masaya çakıyor"],
   cakil: ["bitti... ve güzel oldu sanırım.", "/me tableti nazikçe bırakıyor"],
   sef: ["bitti, kendim kontrol ettim ✅"],
 };
-const ORCA_FAIL = { kodcu: ["takıldım. bu benim suçum değil.", "/me kartı buruşturup Şef'e bakıyor"], yerli: ["ıııh takıldım 😓 yardım?"],
-  kaya: ["OLMADI! ...Şef?"], cakil: ["olmadı... belki de olmaması gerekiyordu."], sef: ["bunda bir terslik var, bakıyorum"] };
+const ORCA_FAIL = { kodcu: ["takıldım. bu benim suçum değil.", "/me kartı buruşturup Patron'a bakıyor"], yerli: ["ıııh takıldım 😓 yardım?"],
+  kaya: ["OLMADI! ...Patron?"], cakil: ["olmadı... belki de olmaması gerekiyordu."], sef: ["bunda bir terslik var, bakıyorum"] };
 
 // Which coworker an Orca agent id is ("codex/gpt-…" → kodcu).
 export const orcaWho = (agent) => {
@@ -177,10 +189,10 @@ export const orcaWho = (agent) => {
 export function orcaEvent(kind, who, label) {
   const nick = PEOPLE[who]?.nick ?? who;
   if (kind === "start") return [
-    { who: "sef", text: `${nick}, sana bir iş kartı: "${label}" 📜`, delay: 0 },
-    { who, text: pick(ORCA_TAKE[who] ?? ORCA_TAKE.yerli), delay: 3000 }];
+    { who: "patron", text: `${nick}, sana bir iş kartı: "${label}" 📜`, delay: 0 },
+    { who, text: pick(ORCA_TAKE[who] ?? ORCA_TAKE.yerli), delay: 5000 }];
   if (kind === "done") return [
     { who, text: pick(ORCA_DONE[who] ?? ORCA_DONE.yerli), delay: 0 },
-    { who: "sef", text: `teşekkürler ${nick}, kontrol ediyorum ✅`, delay: 3200 }];
-  return [{ who, text: pick(ORCA_FAIL[who] ?? ORCA_FAIL.yerli), delay: 0 }, { who: "sef", text: "bakıyorum, bekle 🔍", delay: 3000 }];
+    { who: "patron", text: `teşekkürler ${nick}, kontrol ediyorum ✅`, delay: 5000 }];
+  return [{ who, text: pick(ORCA_FAIL[who] ?? ORCA_FAIL.yerli), delay: 0 }, { who: "patron", text: "bakıyorum, bekle 🔍", delay: 5000 }];
 }

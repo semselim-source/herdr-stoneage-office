@@ -42,7 +42,7 @@ def cut(name):
             f = os.path.join(tmp, f"c{k}.png")
             run("magick", src, "-crop", f"{cw}x{ch}+{k%4*cw}+{k//4*ch}", "+repage", "-channel", "A", "-threshold", "93%", "+channel", f)
             if name == "sef-walk": recolour(f)   # its far leg came out in the guide's blue
-            if name.startswith("kaya"): peel(f)          # some of his sheets came with a pale haze behind him
+            if name.startswith(("kaya", "patron-walkdown")): peel(f)          # some of his sheets came with a pale haze behind him
             w, h, a = rows(f); m = clean(a, w, h)
             mask = os.path.join(tmp, "m.gray"); open(mask, "wb").write(m)
             run("magick", f, "(", "-size", f"{w}x{h}", "-depth", "8", "gray:" + mask, ")", "-alpha", "off", "-compose", "copyopacity", "-composite", f)

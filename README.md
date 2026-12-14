@@ -16,6 +16,7 @@ Every agent you start walks in through the cave door and sits down at a stone de
 
 - **Real status, real time:** what you see is what your agents are doing. Three finished tasks in five minutes start a feast round the grill.
 - **A grill with a life of its own:** meat cooks, gets eaten down to the bone, or burns if nobody comes. The mammoth calf, in a firefighter's helmet and neckerchief, runs to the water jar, fills its trunk and puts the fire out. Then a courier boy drags in a fresh leg through the door.
+- **A boss in a tie:** Patron, a bald caveman with round glasses, plays Claude. When an Orca worker starts a job he walks over to its desk and hands it the job card; finished work comes back to his desk.
 - **A full cast:** a pterodactyl in a bone cage-nest that flies laps of the room, a baby dino that naps on empty desks or in its nest, a tortoise that sweeps, and a toddler who should not be licked by the dino.
 - **Click anything alive:** each creature and coworker has five little scenes. There is also a read-only `#ofis` chat full of Turkish office banter. No model writes it and no tokens are spent: everything is pre-written, and the office never types into a terminal.
 - **Light that follows your clock:** minute by minute through dawn, day, golden hour, dusk and night. Hand-drawn torch flames flicker on the walls, the grill blazes, and sunlight slants in through the windows. A dim cave, a framed foreground of roots and ferns, a light haze and glowing mushrooms give the room depth.

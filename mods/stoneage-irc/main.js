@@ -4,9 +4,9 @@
 import { View, div } from "gpui-kit";
 import { shared, props, closeOverlay } from "herdr";
 
-const COLORS = { "Şef": "#c0392b", Kodcu: "#2c3e9e", Yerli: "#1e8449", Kaya: "#b9770e", "Çakıl": "#7d3c98",
+const COLORS = { Patron: "#a3161d", "Şef": "#c0392b", Kodcu: "#2c3e9e", Yerli: "#1e8449", Kaya: "#b9770e", "Çakıl": "#7d3c98",
   Kurye: "#566573", Dino: "#16a085", "Tüylü": "#d35400", "Kıvılcım": "#e67e22", Tosbi: "#6b8e23", Pteri: "#c0392b", Mangal: "#a04000" };
-const NICK = { sef: "Şef", kodcu: "Kodcu", yerli: "Yerli", kaya: "Kaya", cakil: "Çakıl", courier: "Kurye", cat: "Dino", mammoth: "Tüylü", baby: "Kıvılcım", tortoise: "Tosbi", bird: "Pteri", grill: "Mangal" };
+const NICK = { patron: "Patron", sef: "Şef", kodcu: "Kodcu", yerli: "Yerli", kaya: "Kaya", cakil: "Çakıl", courier: "Kurye", cat: "Dino", mammoth: "Tüylü", baby: "Kıvılcım", tortoise: "Tosbi", bird: "Pteri", grill: "Mangal" };
 const bevel = (el, up = true) => el.border_1().border_color(up ? "#808080" : "#ffffff");
 
 export default class Irc extends View {

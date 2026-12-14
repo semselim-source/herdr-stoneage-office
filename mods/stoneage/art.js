@@ -67,7 +67,11 @@ export const CHAIR = {
   rise: 12, // how far up they are when sitting in it, feet off the floor
 };
 // Which character an agent program plays (main.js cast()).
-export const ROLES = { claude: "sef", codex: "kodcu", opencode: "yerli", antigravity: "kaya", gemini: "cakil" };
+// claude is the boss: he plans the work, hands it out and checks it. A second Claude is the chief.
+export const BOSS = "patron";
+export const ROLES = { claude: [BOSS, "sef"], codex: ["kodcu"], opencode: ["yerli"], antigravity: ["kaya"], gemini: ["cakil"] };
+// Everyone but the boss: who plays an agent without a role of its own (there is only one boss).
+export const STAFF = CAST.filter((w) => w !== BOSS);
 export const DESKS = ["desk-wood-xl", "desk-pink-xl", "desk-mint-xl", "desk-blue-xl", "desk-lilac-xl", "desk-butter-xl"];
 export const CHAIRS = ["chair-side-pink", "chair-side-sky", "chair-side-mint", "chair-side-butter"];
 export const MONITORS = ["monitor-white", "monitor-pink"];

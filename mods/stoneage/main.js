@@ -101,6 +101,7 @@ const PICTURES = [["pic-cave", "SHIP IT"], ["pic-cave", "LGTM"], ["pic-cave", "A
 const WALL_FURNITURE = ["w-shelf", "w-totem", "w-drum", "w-shelf", "w-totem", "w-drum"];
 const HANGING = ["hang-ivy", "hang-pink"];
 const COURIER = "courier";
+const HANDOVER_TIME = 8000; // ms the boss stands at a worker's desk with the job card
 // Boxes, in sprite px: how far above the floor a desk's box reaches, and an intern's box.
 const DESK_TOP = 96;
 const INTERN_W = 30, INTERN_H = 44;
@@ -351,12 +352,14 @@ export default class Office extends View {
       this.joined = [...(this.joined ?? []), a.address];
       // Roles: the agent program decides the character when that one is free.
       const prog = `${a?.program?.key ?? ""} ${a?.app ?? ""}`;
-      const role = Object.entries(A.ROLES).find(([k, who]) => prog.includes(k) && A.CAST.includes(who) && !taken.has(who))?.[1];
+      // (an Orca worker is never the boss, whatever program it runs: the boss is who gave it the work)
+      const role = Object.entries(A.ROLES).filter(([k]) => prog.includes(k)).flatMap(([, list]) => list)
+        .find((who) => A.CAST.includes(who) && !taken.has(who) && !(who === A.BOSS && a.address.startsWith("orca:")));
       if (role) { this.who[a.address] = role; taken.add(role); continue; }
-      let i = A.hashOf(a.address) % A.CAST.length;
-      for (let n = 0; n < A.CAST.length && taken.has(A.CAST[i]); n++) i = (i + 1) % A.CAST.length;
-      this.who[a.address] = A.CAST[i];
-      taken.add(A.CAST[i]);
+      let i = A.hashOf(a.address) % A.STAFF.length;
+      for (let n = 0; n < A.STAFF.length && taken.has(A.STAFF[i]); n++) i = (i + 1) % A.STAFF.length;
+      this.who[a.address] = A.STAFF[i];
+      taken.add(A.STAFF[i]);
     }
   }
 
@@ -815,7 +818,7 @@ export default class Office extends View {
     for (const w of workers) {
       const id = w.dispatchId;
       if (!id) continue;
-      const who = T.orcaWho(w.agent);
+      const who = this.who[`orca:${id}`] ?? T.orcaWho(w.agent); // (who plays it in the office, if it is in)
       const label = String(w.workspace ?? "").split("/").pop() || "iş";
       const st = w.outcome === "in_progress" || w.liveness === "live" && !["succeeded", "failed"].includes(w.state) ? "busy"
         : w.state === "succeeded" ? "done" : w.state === "failed" ? "failed" : "other";
@@ -827,7 +830,11 @@ export default class Office extends View {
       if ((st === "failed" || st === "other") && this.orcaVisitors[id]) delete this.orcaVisitors[id];
       if (first) continue;
       const was = seen[id]?.state;
-      if (!was && st === "busy") this.say(T.orcaEvent("start", who, label), cx);
+      // a new job: the boss gets up and takes the card to the worker's desk (handoverTick says the lines there)
+      if (!was && st === "busy") {
+        if (Object.values(this.who).includes(A.BOSS)) (this.handovers ??= []).push({ id, who, label, since: Date.now() });
+        else this.say(T.orcaEvent("start", who, label), cx);
+      }
       else if (was === "busy" && st === "done") this.say(T.orcaEvent("done", who, label), cx);
       else if (was === "busy" && st === "failed") this.say(T.orcaEvent("fail", who, label), cx);
     }
@@ -2203,6 +2210,7 @@ export default class Office extends View {
         } else this.wakeAt(`deliver-${id}`, v.arrivedAt + 2500, cx);
       }
     }
+    this.handoverTick(g, here, place, now, cx);
     // At a desk you're in the chair beside it.
     for (const a of here) {
       const d = g.deskPos(this.desk[a.address]);
@@ -3255,7 +3263,7 @@ export default class Office extends View {
   classWho(address) {
     this.classCast ??= {};
     if (this.classCast[address]) return this.classCast[address];
-    const cast = A.CAST.filter((w) => A.ANIM[`p-${w}-walk`]);
+    const cast = A.STAFF.filter((w) => A.ANIM[`p-${w}-walk`]);
     if (!cast.length) return A.CAST[0];
     const used = new Set(Object.entries(this.classCast).filter(([k]) => this.classSeat?.[k] != null).map(([, w]) => w));
     const h = A.hashOf(address);
@@ -3280,10 +3288,36 @@ export default class Office extends View {
     });
   }
 
-  // The desk where bot tablets land: the chief's (Claude) desk if present, else the first desk.
+  // The desk where bot tablets and finished work land: the boss's, else the chief's, else the first desk.
   tabletDesk() {
-    const sef = Object.keys(this.who).find((addr) => this.who[addr] === "sef" && this.desk[addr] != null);
-    return sef ? this.desk[sef] : 0;
+    const at = (who) => Object.keys(this.who).find((addr) => this.who[addr] === who && this.desk[addr] != null);
+    const addr = at(A.BOSS) ?? at("sef");
+    return addr ? this.desk[addr] : 0;
+  }
+
+  // The boss hands out work: for each new Orca worker he walks to its desk, holds out the card, says what it is and goes
+  // back to his own. Cosmetic: the job was already given when the worker appeared. One at a time; a worker that is gone,
+  // a feast, or a way that stays blocked for a minute only skips the walk, never the lines.
+  handoverTick(g, here, place, now, cx) {
+    const h = this.handovers?.[0];
+    if (!h) return;
+    const S = g.S, boss = here.find((a) => this.who[a.address] === A.BOSS), desk = this.desk[`orca:${h.id}`];
+    h.begun ??= now;
+    const tell = () => { if (!h.told) { h.told = true; this.say(T.orcaEvent("start", this.who[`orca:${h.id}`] ?? h.who, h.label), cx); } };
+    const over = () => { tell(); this.handovers.shift(); cx.timer.after(40, (cx) => cx.notify()); };
+    if (!boss || boss.status === "blocked" || this.feast || this.party || desk == null || !g.deskIdx.includes(desk) || !here.some((a) => a.address === `orca:${h.id}`)
+      || now - h.begun > 60000) return over();
+    // He sets off once the worker sits: standing there earlier he would shut in an animal resting by the chair, and
+    // the worker could not get in.
+    const w = this.at[`orca:${h.id}`];
+    if (!h.there && !(w?.spot === "desk" && reached(w, now))) { this.wakeAt("handover", now + 500, cx); return; }
+    place[boss.address] = { spot: `handover-${h.id}`, x: g.seat(desk).x + 30 * S, y: g.deskPos(desk).y, face: -1 };
+    const at = this.at[boss.address];
+    if (at?.spot === `handover-${h.id}` && now >= at.until && !at.waitUntil) {
+      h.there ??= now; tell();
+      if (now - h.there >= HANDOVER_TIME) return over();
+      this.wakeAt("handover", h.there + HANDOVER_TIME, cx);
+    } else this.wakeAt("handover", now + 1000, cx);
   }
 
   // Courier trip with a sealed tablet: door → chief's desk → door.
@@ -3356,16 +3390,18 @@ export default class Office extends View {
     // Typing only at one's own desk. Anyone standing elsewhere (the game at the jar, beside a taken seat, waiting
     // for a way) holds a mug like the people chatting at the jar — never typing in mid-air.
     const atDesk = at.spot === "desk" && reached(at, Date.now());
+    const handing = who === A.BOSS && at.spot.startsWith("handover-") && !walking && Boolean(this.handovers?.[0]?.there);
     const G = this.rps, rpsWinner = at.spot === "rps" && G && G.winner === a.address && ["loser", "final"].includes(G.phase);
     const beingWoken = this.rps?.lift?.who === a.address && this.rps.lift.stage === "wake"; // (gets up on the couch)
-    let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : eating ? `eat${side}` : chatting ? `drink${side}`
+    let doing = carryingBaby ? `carry${side}` : walking ? this.walkAnim(`p-${who}-`, at, side) : handing ? `give${side}` : who === A.BOSS && at.spot.startsWith("handover-") ? "read" : eating ? `eat${side}` : chatting ? `drink${side}`
       : beingWoken ? "help" : napping ? "nap"
       : rpsWinner ? "cheer"
       : st === "done" ? "cheer" : st === "blocked" ? "help"
       : !atDesk ? `drink${side}`
       : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? "typeside-l" : "type") : "help";
-    if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${["cheer", "help"].includes(pf.anim) ? "" : side}`])
-      doing = ["cheer", "help"].includes(pf.anim) ? pf.anim : `${pf.anim}${side}`;
+    const front = ["cheer", "help", "read"].includes(pf?.anim); // (drawn facing us: no left and right)
+    if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${front ? "" : side}`])
+      doing = front ? pf.anim : `${pf.anim}${side}`;
     // Typing is a seated pose: up on the chair's seat, feet dangling.
     // On the couch (parallel to the wall) they sit up on its seat, COUCH_LIFT above the walk spot by its front.
     const COUCH_LIFT = 8;

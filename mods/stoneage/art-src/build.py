@@ -2,7 +2,7 @@
 """Stone-age office: turn generated art (art-src/) into sprites (assets/) and sprite sizes (sizes.json).
 Sizes are in sprite px; files are 4x (same convention as the office mod)."""
 import json, os, subprocess, tempfile, glob
-from pixfix import finish
+from pixfix import finish, palette_of
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "assets")
@@ -14,8 +14,9 @@ SEAT_RISE = 12     # CHAIR.rise in art.js: a seated person's anchor is this far 
 
 # Height in art px of each person in the art their other loops (drink, type, help, ...) were drawn at: sets those loops'
 # scale. The walk sheets are drawn larger, so every walk loop is scaled to its own height below instead.
-ART_H = {"sef": 342, "kodcu": 345, "yerli": 336, "kaya": 351, "cakil": 343, "courier": 361}
-WALK_H = {"walk": 50, "walkup": 50, "walkdown": 50, "carry": 50, "drag": 49, "tablet": 50}
+ART_H = {"sef": 342, "kodcu": 345, "yerli": 336, "kaya": 351, "cakil": 343, "courier": 361, "patron": 613}
+WALK_H = {"walk": 50, "walkup": 50, "walkdown": 50, "carry": 50, "drag": 49, "tablet": 50, "order": 50, "give": 50}
+CENTRED = {"patron"}   # poses.py puts their feet in the middle of the frame: anchored there, not at the middle of the box
 WALK_H_OWN = {("cakil", "carry"): 51, ("courier", "walkdown"): 49, ("courier", "walkup"): 49, ("courier", "carry"): 51,
               ("yerli", "walkdown"): 49, ("yerli", "walkup"): 49}
 
@@ -51,12 +52,15 @@ def anim(who, doing, factor, sits=False, mirror=False, src=None, px=None):
         outs = []
         for i, f in enumerate(fs):
             o = os.path.join(tmp, f"o-{i:03d}.png")
-            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", mirror=mirror); outs.append(o)
+            finish(f, o, tw, th, crop=f"{w}x{h}+{x}+{y}", mirror=mirror, palette=palette_of(who)); outs.append(o)
         args = ["img2webp", "-loop", "0", "-lossless"]
         for o, d in zip(outs, delays): args += ["-d", str(d), o]
         run(*args, "-o", os.path.join(OUT, name + ".webp"))
-    dy = -th + (SEAT_RISE if sits else 0)
-    return name, [tw, th, -(tw // 2), dy]
+    dy, dx = -th + (SEAT_RISE if sits else 0), -(tw // 2)
+    if who in CENTRED and not doing.startswith("walk"):
+        mid = round((int(run("magick", gif + "[0]", "-format", "%w", "info:")) / 2 - x) * factor / SCALE)
+        dx = mid - tw if mirror else -mid
+    return name, [tw, th, dx, dy]
 
 def still(src, name, width=None, height=None, empty=False):
     p = os.path.join(HERE, src)
@@ -71,18 +75,21 @@ def still(src, name, width=None, height=None, empty=False):
         with tempfile.TemporaryDirectory() as tmp:
             t = os.path.join(tmp, "t.png")
             run("magick", p, "-channel", "A", "-threshold", "50%", "+channel", "-trim", "+repage", t)
-            finish(t, out, tw, th)
+            finish(t, out, tw, th, palette=palette_of(name[2:]))
     return name, [tw, th]
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     size, animd = {}, {}
-    for who in ("sef", "kodcu", "yerli", "kaya", "cakil", "courier"):
+    # ONLY=who,who builds just those characters
+    only = set(filter(None, os.environ.get("ONLY", "").split(",")))
+    for who in ("sef", "kodcu", "yerli", "kaya", "cakil", "courier", "patron"):
+        if only and who not in only: continue
         if not os.path.exists(os.path.join(HERE, f"{who}-walk.gif")):
             print("skip (no walk yet):", who); continue
         factor = STAND * SCALE / ART_H[who]
         px = lambda doing: WALK_H_OWN.get((who, doing), WALK_H.get(doing))
-        for doing in ("walk", "drink", "eat", "carry") if who != "courier" else ("walk", "carry", "drag", "tablet"):
+        for doing in ("walk", "drink", "eat", "carry", "order", "give") if who != "courier" else ("walk", "carry", "drag", "tablet"):
             if not os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")): continue
             for m in (False, True):
                 n, v = anim(who, doing, factor, mirror=m, px=px(doing)); animd[n] = v
@@ -100,7 +107,8 @@ def main():
         for doing in ("walkup", "walkdown"):
             if os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")):
                 n, v = anim(who, doing, factor, px=px(doing)); animd[n] = v
-        for doing in ("type", "help", "cheer", "nap") if who != "courier" else ():
+        for doing in ("type", "help", "cheer", "nap", "read") if who != "courier" else ():
+            if not os.path.exists(os.path.join(HERE, f"{who}-{doing}.gif")): continue
             f3 = factor
             if doing == "nap":
                 # Napping is sitting: about as tall as someone seated at a desk, not as tall as standing.

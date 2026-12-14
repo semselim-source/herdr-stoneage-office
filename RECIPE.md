@@ -69,7 +69,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 | done | Stands cheering in falling confetti, a green `✓`; dot `#58c26b`. Three finishes within 5 min start an 8-min feast: everyone gathers round the grill and eats. |
 | idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. Typing is only ever drawn at one's own desk. |
 
-- **Characters:** an agent's program picks its character when that one is free (`claude`→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
+- **Characters:** an agent's program picks its character when that one is free (`claude`→Patron, a second one→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
 - **Arriving and leaving:** new agents (on this computer or on an ssh machine; the nameplate then names the machine) walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
 - **Sub-agents** sit as small interns in front of their parent's desk (up to 3 shown, then `+N`). When they finish they bow in a graduation cap and hop out.
 

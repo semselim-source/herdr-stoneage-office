@@ -32,6 +32,19 @@ def fire_palette():
             "(", "xc:#ffd84a", "xc:#ffe98a", "xc:#ffb020", "+append", ")", "+append", dst)
     return dst
 
+def boss_palette():
+    """The shared palette plus what only the boss wears: a true red for the tie, blue for the eyes, leopard gold."""
+    dst = os.path.join(HERE, "palette-boss.png")
+    if not os.path.exists(dst):
+        if not os.path.exists(PALETTE): make_palette()
+        run("magick", PALETTE, "(", *[f"xc:{c}" for c in ("#e8232b", "#b5161f", "#7d1018", "#ff5a4d", "#3b8fe6", "#1e5cb3", "#8fc4f5", "#f7a52e", "#d9831f", "#ffffff")], "+append", ")", "+append", dst)
+    return dst
+
+PALETTE_OF = {"patron": boss_palette}   # characters with a palette of their own
+
+def palette_of(who):
+    return PALETTE_OF[who]() if who in PALETTE_OF else None
+
 def finish(src, out, tw, th, crop=None, mirror=False, palette=None):
     """src frame -> out (tw*SCALE x th*SCALE file px) on the shared grid and palette."""
     if not os.path.exists(PALETTE): make_palette()

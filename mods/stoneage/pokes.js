@@ -7,11 +7,18 @@
 // anim: an optional animation for people while it plays (cheer, help, drink, eat)
 
 export const POKES = {
+  patron: [
+    { text: "/me taş tableti okuyup gözlüğünü düzeltiyor 👓", fx: "none", move: "none", anim: "read" },
+    { text: "sen, şu işi al. sen de şunu. harika! 👉", fx: "stars", move: "none", anim: "order" },
+    { text: "büyük patron! buyurun, rapor hazır", fx: "sweat", move: "hop" },
+    { text: "kafam mı? cilalı obsidyen. bakım istemez ✨", fx: "sparkles", move: "bounce", anim: "cheer" },
+    { text: "kravat mı? ateşten sonraki en büyük icat 👔", fx: "notes", move: "wobble" },
+  ],
   sef: [
     { text: "neden taşlar hiç kaybolmaz? çünkü hep yerinde dururlar 😄", fx: "stars", move: "bounce", anim: "cheer" },
     { text: "takım, harika gidiyoruz! 👏", fx: "sparkles", move: "hop", anim: "cheer" },
     { text: "kahve mi? ah doğru, henüz icat edilmedi ☕", fx: "steam", move: "none", anim: "drink" },
-    { text: "kim dürttü beni? ...ah, patron! 🙂", fx: "sweat", move: "shake" },
+    { text: "kim dürttü beni? ...ah, büyük patron! 🙂", fx: "sweat", move: "shake" },
     { text: "/me sakalını sıvazlayıp düşünüyor 🧔", fx: "notes", move: "wobble" },
   ],
   kodcu: [
