@@ -28,7 +28,9 @@ def glass(name):
         if len(patch) > len(best): best = patch
     cols = {}
     for x, y in best: a, b = cols.get(x, (y, y)); cols[x] = (min(a, y), max(b, y))
-    return w, h, cols
+    # stray short columns at the sides (a dark frame point or two) would tilt the slant: leave them out
+    mid = sorted(b - a for a, b in cols.values())[len(cols) // 2]
+    return w, h, {x: c for x, c in cols.items() if c[1] - c[0] > mid * .7}
 
 def frame(w, h, cols, paint):
     x0, x1 = min(cols), max(cols); buf = bytearray(w * h * 4)

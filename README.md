@@ -38,9 +38,9 @@ Every agent you start walks in through the cave door and sits down at a stone de
 |---|---|
 | ![Golden hour](screenshots/golden-hour.png) | ![Night](screenshots/night.png) |
 
-| The desks | The couch, the grill and the water jar | The machine corner at night |
+| The desks | The couch, the grill and the water jar | The machine corner and the classroom at night |
 |---|---|---|
-| ![Desks](screenshots/desks.png) | ![Social corner](screenshots/social.png) | ![Machines](screenshots/machines-night.png) |
+| ![Desks](screenshots/desks.png) | ![Social corner](screenshots/social.png) | ![Machines and classroom](screenshots/machines-night.png) |
 
 ## Install
 

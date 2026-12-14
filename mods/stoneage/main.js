@@ -73,22 +73,19 @@ const MIN_DESKS = 4;
 // Changes on every load of this module: a reload can keep the view object (and its caches), so cached geometry and
 // the collision grid are keyed on it too — new layout code always lays the room out afresh.
 const LOAD_ID = `${Date.now()}-${Math.random()}`;
-// 2.5D side-profile desk unit, in sprite px: the stool (with whoever sits on it) on the left, the desk on the right.
-const D2 = { unit: 52, seat: 10, deskX: 14, w: 36, h: 48, surface: 22,
+// Desk unit, in sprite px: the desk on the left, its long side running back up-right; whoever works there sits at that
+// side, on the right, in full side view facing left. The monitor stands along the desk's far (left) edge, so the face we
+// see of it, the screen, is the one turned to the sitter. seat: the sitter's anchor; stool: the middle of the stool;
+// lift: how far up the desk's side (into the room) the stool stands; span: the whole unit, desk and stool.
+const D2 = { unit: 52, deskX: 1, w: 35, h: 46, surface: 20, seat: 37, stool: 44.5, lift: 3, span: 51,
   // the middle of each desk's screen (px from the desk's left edge, px above the floor) and its half width: printed by art-src/deskscreen.py
-  screens: { "desk-ang-a": [25, 36, 4.5], "desk-ang-b": [23, 32, 4] } };
+  screens: { "desk-ang-a": [14, 31.5, 5], "desk-ang-b": [14.5, 30.5, 4.5] } };
+// The classroom's smaller desks stand the same way: the pupil's anchor, from the slot's left edge.
+const CLASS_SEAT = 28;
 const deskName = (i) => (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b");
-// The two middle desks of every four face the other way (stool on the right, the sitter facing left), so the
-// coworkers in the middle face each other. Everything placed in a desk unit goes through `mirrorX` for those.
-// All desks face the same way (the mirrored middle pair was dropped: the owner prefers them parallel). Kept as a
-// switch: set MIRROR_MIDDLE to true to mirror the middle two of every four again.
-const MIRROR_MIDDLE = false;
 // Fire animations (own art): the wall torches' flame (w-torch-fx over w-torch-off) and the blaze on a burning grill
 // (counter-fx over counter-charred). false = the older single-sprite flames (w-torch, counter-fire).
 const FIRE_FX = true;
-const mirrored = (i) => MIRROR_MIDDLE && (i % 4 === 1 || i % 4 === 2);
-// x (sprite px from the unit's left) of something `w` sprite px wide, flipped inside the unit for mirrored desks
-const mirrorX = (i, x, w = 0) => (mirrored(i) ? D2.unit - x - w : x);
 // Floor zones across the strip (fractions of the width): entrance, agents, social corner, machine room.
 const ZONES = { entrance: 0.13, agents: 0.42, social: 0.27, machines: 0.18 };
 const FRONT_ROW = 6;
@@ -578,8 +575,7 @@ export default class Office extends View {
     // A desk unit: stool + desk, about 11 sprite px deep.
     for (const i of g.deskIdx) {
       const d = g.deskPos(i);
-      const uw = D2.deskX + D2.w - D2.seat + 7;
-      put(d.x + mirrorX(i, D2.seat - 7, uw) * S, uw * S, d.y, DEPTH.desk * S);
+      put(d.x + (D2.deskX + 1) * S, (D2.span - 3) * S, d.y, DEPTH.desk * S);
     }
     const at = g.at;
     const prop = (key, w, depth) => { if (at[key] != null) put(at[key], w, g.base[key], depth); };
@@ -640,8 +636,8 @@ export default class Office extends View {
     // the page's desks start right after the hearth (left-aligned in the agents zone)
     const x0d = xA;
     const deskPos = (i) => ({ x: Math.round(x0d + (i - pageStart) * colW), y: i % 2 === 0 ? backY : floorY, back: i % 2 === 0 });
-    const seat = (i) => { const d = deskPos(i); return { x: d.x + mirrorX(i, D2.seat) * S, y: d.y }; };
-    const deskRect = (i) => { const d = deskPos(i); return { left: d.x + mirrorX(i, D2.deskX, D2.w) * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
+    const seat = (i) => { const d = deskPos(i); return { x: d.x + D2.seat * S, y: d.y }; };
+    const deskRect = (i) => { const d = deskPos(i); return { left: d.x + D2.deskX * S, w: D2.w * S, top: d.y - D2.surface * S, base: d.y }; };
     const at = {}, base = {};
     const place = (key, x, y) => { at[key] = Math.round(x); base[key] = Math.round(y); };
     // entrance
@@ -2164,7 +2160,7 @@ export default class Office extends View {
     // At a desk you're in the chair beside it.
     for (const a of here) {
       const d = g.deskPos(this.desk[a.address]);
-      place[a.address] ??= { spot: "desk", x: g.seat(this.desk[a.address]).x, y: d.y, face: 1 };
+      place[a.address] ??= { spot: "desk", x: g.seat(this.desk[a.address]).x, y: d.y, face: -1 };
     }
     this.babySceneTick(g, here, place, now, cx);
     this.away = here.filter((a) => place[a.address].spot !== "desk").map((a) => this.desk[a.address]);
@@ -2183,7 +2179,7 @@ export default class Office extends View {
       // On the couch they sit ON it: drawn over the couch (whose front edge is the floor line), not behind it.
       const onCouch = at.spot === "couch" && arrived;
       return {
-        y: seated ? g.deskPos(this.desk[a.address]).y - 0.1 : onCouch ? g.base.couch + 0.2 : at.cy + 0.1, back: g.deskPos(this.desk[a.address]).back, seated, desk: this.desk[a.address],
+        y: seated ? g.deskPos(this.desk[a.address]).y + 0.1 : onCouch ? g.base.couch + 0.2 : at.cy + 0.1, back: g.deskPos(this.desk[a.address]).back, seated, desk: this.desk[a.address],
         sitting: seated && sits(a.status),
         el: this.person(a, at, g, p.face, tabs[a.tab], alarmed.includes(a)),
       };
@@ -2939,9 +2935,9 @@ export default class Office extends View {
     // a woven rug under every desk, the two patterns taking turns
     if (A.SIZE["rug-red"]) for (const i of g.deskIdx) {
       // the desk's projection: front edge along the wall, the sides running back up-right; under the desk and its stool
-      const d = g.deskPos(i), base = i % 2 ? "rug-rust" : "rug-red", name = mirrored(i) ? `${base}-l` : base;
-      const cx = d.x + (mirrorX(i, D2.seat - 7, D2.deskX + D2.w - D2.seat + 7) + (D2.deskX + D2.w - D2.seat + 7) / 2) * S;
-      els.push(A.still(name, cx - A.w(base) / 2, d.y + 5 * S));
+      const d = g.deskPos(i), name = i % 2 ? "rug-rust" : "rug-red";
+      const cx = d.x + (D2.deskX + D2.span / 2) * S;
+      els.push(A.still(name, cx - A.w(name) / 2, d.y + 5 * S));
     }
     for (const p of this.floor?.props ?? [])
       els.push(...U.contactShadow(p.x - 2 * S, p.base, p.w + 4 * S, S));
@@ -2958,9 +2954,8 @@ export default class Office extends View {
   chair(i, pos, sitting) {
     const seat = A.SIZE["t-seat"] ? "t-seat" : "t-stool";
     if (sitting || !A.SIZE[seat]) return div();
-    // centred where the seat is in the seated sprites (2.5 px left of the sitter's anchor)
-    const sx = pos.x + mirrorX(i, D2.seat - 2.5) * A.S;
-    return A.still(mirrored(i) && A.SIZE[seat] ? `${seat}-l` : seat, sx - A.w(seat) / 2, pos.y);
+    // where the stool is in the seated sprites, its back rest away from the desk
+    return A.still(seat === "t-seat" ? "t-seat-l" : seat, pos.x + D2.stool * A.S - A.w(seat) / 2, pos.y - D2.lift * A.S);
   }
 
 
@@ -2976,26 +2971,24 @@ export default class Office extends View {
     const done = st === "done" && !away;
     const name = deskName(i);
     const dh = (A.SIZE[name]?.[1] ?? D2.h);
-    const flip = mirrored(i), dw = A.SIZE[name] ? A.w(name) / S : D2.w;
-    const dx = mirrorX(i, D2.deskX, dw) * S, boxH = D2.h * S + 30 * S;
+    const dx = D2.deskX * S, boxH = D2.h * S + 30 * S;
     const floor = boxH - 6 * S; // the desk's feet inside this box
-    const surf = floor - D2.surface * S;
     const tablets = i === this.tabletDesk() && A.SIZE["t-tablet"]
       ? Math.min(4, (readPulse(this.pulse).botPRs ?? 0) + (this.orcaTablets ?? []).filter((t) => t > Date.now()).length) : 0;
     return div().id(`desk-${i}`).absolute().left(pos.x).top(pos.y - floor).w(D2.unit * S).h(boxH + 18)
       .when(Boolean(a?.pane), (el) => el.cursor_pointer().on_click(() => run("pane.focus", { pane: a.pane })))
       .children([
-        A.still(A.SIZE[name] ? (flip ? `${name}-l` : name) : A.deskOf(i), dx, floor),
-        ...this.deskScreen(name, away ? "idle" : st, away, flip, dx, floor),
-        ...Array.from({ length: tablets }, (_, k) => A.still("t-tablet", dx + 10 * S, surf + 4 * S - k * 2.5 * S)),
+        A.still(A.SIZE[name] ? name : A.deskOf(i), dx, floor),
+        ...this.deskScreen(name, away ? "idle" : st, away, dx, floor),
+        ...Array.from({ length: tablets }, (_, k) => A.still("t-tablet", dx + 4 * S, floor + 2 * S - k * 2.5 * S)),
         ...(done ? [this.ding(dx + 20 * S, floor - dh * S - 10 * S), ...this.confetti(a.address, floor)] : []),
       ]);
   }
 
   // The status on the desk's monitor: an overlay as big as the desk, painted on its slanted glass (art-src/deskscreen.py).
-  deskScreen(name, st, screensaver, flip, dx, floor) {
+  deskScreen(name, st, screensaver, dx, floor) {
     const show = { working: "code", blocked: "alert", done: "done" }[st] ?? (screensaver ? "rest" : null);
-    return show ? [A.still(`${name}-${show}${flip ? "-l" : ""}`, dx, floor)] : [];
+    return show ? [A.still(`${name}-${show}`, dx, floor)] : [];
   }
 
   // What's on the monitor at (mx, surf): its foot's left edge and the desk surface.
@@ -3187,18 +3180,18 @@ export default class Office extends View {
       const i = this.classSeat[t.address];
       if (i == null) continue;
       const c = slots[i], who = this.classWho(t.address), key = `shell:${t.address}`;
-      const at = this.walk(key, `class-${i}`, c.x + 10 * S, c.y, pace(WALK), cx, this.started ? g.door : null);
+      const at = this.walk(key, `class-${i}`, c.x + CLASS_SEAT * S, c.y, pace(WALK), cx, this.started ? g.door : null);
       const seated = at.spot === `class-${i}` && reached(at, now);
       if (seated) sitting.add(i);
-      const anim = seated ? (A.ANIM[`p-${who}-typeside`] ? "typeside" : "type") : this.walkAnim(`p-${who}-`, at, (at.face ?? 1) < 0 ? "-l" : "");
-      out.push({ y: seated ? c.y - 0.1 : at.cy + 0.1, el: this.walkerBox(`class-${t.address.replace(/[^\w-]/g, "_")}`, at)
-        .child(A.actor(who, anim)).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address })) });
+      const anim = seated ? (A.ANIM[`p-${who}-typeside`] ? "typeside-l" : "type") : this.walkAnim(`p-${who}-`, at, (at.face ?? 1) < 0 ? "-l" : "");
+      out.push({ y: seated ? c.y + 0.1 : at.cy + 0.1, el: this.walkerBox(`class-${t.address.replace(/[^\w-]/g, "_")}`, at)
+        .child(div().absolute().left(0).top(anim === "typeside-l" ? -D2.lift * S : 0).size_full().child(A.actor(who, anim))).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address })) });
     }
     slots.forEach((c, i) => {
-      const dx = c.x + 12 * S;
+      const dx = c.x - 1 * S;
       out.push({ y: c.y, el: A.still("t-schooldesk", dx, c.y) });
-      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still(A.SIZE["t-laptop-side"] ? "t-laptop-side" : "t-laptop", dx + 6 * S, c.y - 17 * S) });
-      else out.push({ y: c.y - 0.05, el: A.still(seat, c.x + 10 * S - A.w(seat) / 2, c.y) });
+      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still(A.SIZE["t-laptop-side"] ? "t-laptop-side" : "t-laptop", dx + 7 * S, c.y - 17 * S) });
+      else out.push({ y: c.y - 0.05, el: A.still(seat, c.x + (CLASS_SEAT + 5) * S - A.w(seat) / 2, c.y - D2.lift * S) });
     });
     const extra = shells.length - Object.keys(this.classSeat).length;
     if (extra > 0) {
@@ -3322,13 +3315,13 @@ export default class Office extends View {
       : rpsWinner ? "cheer"
       : st === "done" ? "cheer" : st === "blocked" ? "help"
       : !atDesk ? `drink${side}`
-      : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? (this.desk[a.address] != null && mirrored(this.desk[a.address]) ? "typeside-l" : "typeside") : "type") : "help";
+      : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? "typeside-l" : "type") : "help";
     if (pf?.anim && A.ANIM[`p-${who}-${pf.anim}${["cheer", "help"].includes(pf.anim) ? "" : side}`])
       doing = ["cheer", "help"].includes(pf.anim) ? pf.anim : `${pf.anim}${side}`;
     // Typing is a seated pose: up on the chair's seat, feet dangling.
     // On the couch (parallel to the wall) they sit up on its seat, COUCH_LIFT above the walk spot by its front.
     const COUCH_LIFT = 8;
-    const lift = doing === "type" ? A.CHAIR.rise * S : napping && !walking ? COUCH_LIFT * S : 0;
+    const lift = doing === "type" ? A.CHAIR.rise * S : doing === "typeside-l" ? D2.lift * S : napping && !walking ? COUCH_LIFT * S : 0;
     let body = A.actor(who, doing);
     if (lift) body = div().absolute().left(0).top(-lift).size_full().child(body);
     if (alarmed && !walking) body = div().absolute().size_full().child(body).map((e) => M.loop(e, "top", { from: 0, to: -2 * S, period: 300 }));
@@ -3389,7 +3382,7 @@ export default class Office extends View {
     // sent to the toddler (double-click): right beside where she sits, on her side facing her
     const bg = c.goal === "baby" ? this.critters.baby : null;
     const toBaby = Boolean(bg && bg.x != null && this.babyHere());
-    const x = onDesk ? g.deskRect(c.desk).left + 12 * S : inNest ? g.at.dinonest + A.w("t-dinonest") / 2
+    const x = onDesk ? g.deskRect(c.desk).left + 23 * S : inNest ? g.at.dinonest + A.w("t-dinonest") / 2
       : toBaby ? bg.x + (c.side ?? 1) * 14 * S : (c.x ?? g.couchX - 20 * S);
     // in front of the desk / curled up in its nest beside the stone tower / by the toddler / out on the open floor
     const floorY = onDesk ? pos.y + 7 * S : inNest ? g.base.dinonest - 3 * S : toBaby ? bg.y : g.floorY + 6 * S;
@@ -3460,7 +3453,7 @@ export default class Office extends View {
       const pos = g.deskPos(i), dr = g.deskRect(i);
       const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
       const [sx, sy, half] = D2.screens[deskName(i)];
-      out.push({ x: dr.left + (mirrored(i) ? D2.w - sx : sx) * S, y: pos.y - sy * S, r: 2 * half * S, color });
+      out.push({ x: dr.left + sx * S, y: pos.y - sy * S, r: 2 * half * S, color });
     }
     return out;
   }

@@ -50,9 +50,9 @@ PROPS = {
     "t-tortoise": ("tortoise.png", "h", 17),
     "couch-lavender": ("couch.png", "w", 88),  # room for two people sitting (was 60: a footstool next to them)
     "desk-side-a": ("desk-side-a.png", "w", 40),
-    "desk-ang-a": ("desk-ang-a.png", "w", 36),
+    "desk-ang-a": ("desk-ang-a.png", "w", 34),
     "desk-ang-b": ("desk-ang-b.png", "w", 36),
-    "t-seat": ("seat.png", "w", 25),  # the same size as the seat in the seated sprites (p-*-typeside)
+    "t-seat": ("seat.png", "w", 19),  # the same size as the seat in the seated sprites (p-*-typeside)
     "w-birdnest": ("birdnest.png", "w", 34),
     "t-dinonest": ("dinonest.png", "w", 34),
     "t-tortoisehome": ("tortoisehome.png", "w", 54),

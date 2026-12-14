@@ -1,6 +1,6 @@
 #!/bin/sh
 # The classroom's school desk (t-schooldesk): drawn pixel by pixel at sprite scale (25x32, feet on the bottom row),
-# three-quarter view like the agents' desks, its long side running back into the room (the pupil sits at its left), then scaled 4x with point filtering into assets/.
+# three-quarter view like the agents' desks, its long side running back into the room (the pupil sits at its right, like the agents at theirs), then scaled 4x with point filtering into assets/.
 # Run from mods/stoneage:  sh art-src/schooldesk.sh
 set -eu
 magick -size 25x32 xc:none +antialias \
@@ -21,18 +21,18 @@ magick -size 25x32 xc:none +antialias \
  art-src/schooldesk.png
 magick art-src/schooldesk.png -filter point -resize 400% assets/t-schooldesk.png
 
-# The pupil's laptop (t-laptop-side), turned the same way: base along the desk's long side, the lid standing at its
-# far edge with the screen facing the pupil on the left. 15x17 sprite px, then 4x.
+# The pupil's laptop (t-laptop-side), turned the same way: the lid stands along the desk's far (left) long edge with
+# its screen facing the pupil on the right, the keyboard lies before it. 15x17 sprite px, then 4x.
 magick -size 15x17 xc:none +antialias \
- -fill '#2a2420' -draw "polygon 0,15 6,15 13,8 7,8" \
- -fill '#2a2420' -draw "polygon 0,16 6,16 6,15 0,15" \
- -fill '#b9b2a6' -draw "polygon 1,15 6,15 12,9 7,9" \
- -fill '#8d867b' -draw "point 4,13" -draw "point 6,12" -draw "point 8,11" -draw "point 5,14" -draw "point 7,13" -draw "point 9,12" \
- -fill '#7d776d' -draw "rectangle 1,16 5,16" \
- -fill '#2a2420' -draw "polygon 6,15 13,8 14,0 7,7" \
- -fill '#9c958a' -draw "polygon 7,14 13,8 13,9 7,15" \
- -fill '#41567a' -draw "polygon 7,13 12,8 13,2 8,7" \
- -fill '#8fb4e0' -draw "line 8,8 12,4" \
- -fill '#6f8fbf' -draw "point 9,10" -draw "point 11,7" \
+ -fill '#2a2420' -draw "polygon 1,15 8,15 14,8 8,8" \
+ -fill '#2a2420' -draw "rectangle 1,16 8,16" \
+ -fill '#b9b2a6' -draw "polygon 2,15 7,15 13,9 8,9" \
+ -fill '#8d867b' -draw "point 5,14" -draw "point 7,13" -draw "point 9,12" -draw "point 7,14" -draw "point 9,13" -draw "point 10,11" \
+ -fill '#7d776d' -draw "rectangle 2,16 7,16" \
+ -fill '#2a2420' -draw "polygon 0,15 0,6 6,0 8,0 8,8 1,15" \
+ -fill '#9c958a' -draw "line 0,7 0,14" -draw "line 1,6 6,1" \
+ -fill '#41567a' -draw "polygon 2,13 7,8 7,2 2,7" \
+ -fill '#8fb4e0' -draw "line 3,8 6,5" \
+ -fill '#6f8fbf' -draw "point 4,10" -draw "point 6,8" \
  art-src/laptop-side.png
 magick art-src/laptop-side.png -filter point -resize 400% assets/t-laptop-side.png
