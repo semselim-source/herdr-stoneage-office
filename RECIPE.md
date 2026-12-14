@@ -79,8 +79,6 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 
 **The cast and the scenes:**
 - **Grill:**
-- **Guests from the future** (`visit.js`, the 🛸 button `visit-btn`): a time portal (`portal` sprite, 8 frames) opens in the widest free stretch of back wall (social zone first; no stretch: they use the door), and some of six guests come out (`roket`, `nova`, `piksel`, `dede`, `civata`, `bip`). Each goes through 3–4 stops (grill, jar, couch, nest, machines, a coworker, a dash down the corridor), plays an animation and says a pre-written line there, then goes home through the portal. `open → tour → close → over`; a stop out of reach for 16 s is skipped, after 150 s everyone is called home. Pressing the button brings as many as the strip has room for; every 4 min there is a 30 % chance that 2–3 drop in by themselves (those not seen for longest), only while an agent is in and motion is on. They walk with the same planner as everybody else, and the portal has a footprint. Lines: `visit.js`; click scenes: `pokes.js`.
-- **Guest art** (`art-src/guests.py`): one 4×2 sheet per guest (`guests/<who>.png`: 1–2 travel, 3–4 front and blink, 5–6 wave, 7–8 own act) plus `guests/backs.png` (3×2 back views) and `guests/portal.png`. They hover or roll, so two drawn frames and a 1–2 px bob are enough. They have a palette of their own: the stone palette has no cyan, violet or electric blue.
   - Raw meat cooks in 4 min.
   - Eaten during a feast or as an idle snack, it goes full → half → a little → bones.
   - Left uneaten for 25 min, it chars, then catches fire.
