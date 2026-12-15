@@ -83,6 +83,10 @@ const D2 = { unit: 52, deskX: 1, w: 35, h: 46, surface: 20, seat: 37, stool: 44.
   screens: { "desk-ang-a": [14, 31.5, 5], "desk-ang-b": [14.5, 30.5, 4.5] } };
 // The classroom's smaller desks stand the same way: the pupil's anchor, from the slot's left edge.
 const CLASS_SEAT = 28;
+// …its desk's left edge from there, and each desk's mirror: the middle of the glass (px from the desk's left edge, px
+// above the floor), its half width (printed by art-src/classdesks.py) and the colour it glows in after dark.
+const CLASS_X = -4;
+const MIRRORS = { tulpar: [11, 25, 4, "#9a9cf0"], tengri: [12, 27.5, 4.5, "#7fd0f0"], tamga: [11.25, 24.4, 4.25, "#6fe0b0"] };
 const deskName = (i) => (i % 2 === 0 ? "desk-ang-a" : "desk-ang-b");
 // Fire animations (own art): the wall torches' flame (w-torch-fx over w-torch-off) and the blaze on a burning grill
 // (counter-fx over counter-charred). false = the older single-sprite flames (w-torch, counter-fire).
@@ -733,14 +737,18 @@ export default class Office extends View {
     });
     // The classroom (only with machines added to Herdr): school desks in two rows of up to three in front of the
     // machine corner, the front row first, the back row a step to the right (the room's slight angle). The people
-    // of plain shells on those machines sit here with a laptop (classroom()).
+    // of plain shells on those machines sit here, each column at the desks of the machine above it (classroom()).
     const classroom = [];
     if ((this.hosts ?? []).length && !compact) {
       const unit = 40 * S, gapC = 6 * S, x0c = xM + plan.margin, x1c = W - plan.margin - 4 * S;
       const n = Math.max(0, Math.min(3, Math.floor((x1c - x0c - 8 * S + gapC) / (unit + gapC))));
       // (the back row reaches into the corridor here: at the room's right end nobody needs to pass through)
       [floorY, floorY - 15 * S].forEach((y, r) => {
-        for (let k = 0; k < n; k++) classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y, back: r === 1 });
+        for (let k = 0; k < n; k++) {
+          const m = this.mslots?.[k];
+          classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y, back: r === 1,
+            look: (m?.key ?? MACHINES[k]).slice(2), host: m?.host?.name ?? null });
+        }
       });
     }
     // a tall palm in a stone pot in the back corner behind the machines (they stand in front of it)
@@ -1148,7 +1156,7 @@ export default class Office extends View {
     if (!A.SIZE["fg-top-l"]) return [];
     const f = (name, x, bottom) => A.still(name, x, bottom).opacity(0.94);
     return [
-      f("fg-top-l", 0, A.h("fg-top-l")), f("fg-top-r", W - A.w("fg-top-r"), A.h("fg-top-r")),
+      f("fg-top-l", 0, A.h("fg-top-l")), f("fg-top-r", W - A.w("fg-top-r"), A.h("fg-top-r") - (this.machinesOn ? 16 * A.S : 0)), // (higher over the machines: the owl on TAMGA looks out below the roots)
       f("fg-corner-l", 0, H), f("fg-corner-r", W - A.w("fg-corner-r"), H),
     ];
   }
@@ -2064,7 +2072,7 @@ export default class Office extends View {
     // Geometry and the collision grid only change with the strip's size, the desk count / page, the machine corner,
     // the portrait's place and the interns at each desk: rebuilt when one of those changes, reused otherwise (they
     // were ~25 % of a render). The grid's per-frame A* budget is reset every render.
-    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.mkeys.join("+"), (this.hosts ?? []).length ? "class" : "-", this.deskPage ?? 0, this.portraitAt ?? "-",
+    const cacheKey = [LOAD_ID, W, H, deskCount, A.S, this.mkeys.join("+"), (this.hosts ?? []).map((h) => h.name).join("+") || "-", this.deskPage ?? 0, this.portraitAt ?? "-",
       (this.windowRects ?? []).map((r) => r.x).join(",")].join("|");
     if (this.geoCache?.key !== cacheKey) this.geoCache = { key: cacheKey, g: this.geometry(W, H, deskCount) };
     const g = (this.g = this.geoCache.g);
@@ -3205,7 +3213,7 @@ export default class Office extends View {
   }
 
   // The classroom: one person per plain shell open on a Herdr machine (lowest free school desk, never swapped). They
-  // come in through the door, sit down and type on a laptop; when the shell closes they walk out again. A click on
+  // come in through the door, sit down and type before the mirror; when the shell closes they walk out again. A click on
   // one peeks at that terminal. Empty desks keep their seat; more shells than desks: "+n" over the last one.
   classroom(g, now, cx) {
     const S = g.S, slots = g.classroom ?? [];
@@ -3222,15 +3230,17 @@ export default class Office extends View {
       }
       delete this.classSeat[k]; delete this.at[key]; this.seats?.release(key); delete this.classCast?.[k];
     }
+    this.mirrorsOn = [];
     if (!slots.length) return [];
     const taken = new Set(Object.values(this.classSeat));
     for (const t of shells) {
       if (this.classSeat[t.address] != null) continue;
-      const i = slots.findIndex((_, j) => !taken.has(j));
+      // under its own machine when a desk is free there, else the lowest free one
+      const mine = slots.findIndex((c, j) => !taken.has(j) && c.host && t.address.startsWith(`${c.host}/`));
+      const i = mine >= 0 ? mine : slots.findIndex((_, j) => !taken.has(j));
       if (i < 0) break;
       this.classSeat[t.address] = i; taken.add(i);
     }
-    const seat = "t-stool"; // (a plain stool: pupils bring nothing grander)
     const sitting = new Set(), out = [];
     for (const t of shells) {
       const i = this.classSeat[t.address];
@@ -3243,10 +3253,13 @@ export default class Office extends View {
       out.push({ y: seated ? c.y + 0.1 : at.cy + 0.1, el: this.walkerBox(`class-${t.address.replace(/[^\w-]/g, "_")}`, at)
         .child(div().absolute().left(0).top(anim === "typeside-l" ? -D2.lift * S : 0).size_full().child(A.actor(who, anim))).cursor_pointer().on_click(() => run("terminal.peek", { terminal: t.address })) });
     }
+    this.mirrorsOn = slots.filter((_, i) => sitting.has(i));
     slots.forEach((c, i) => {
-      const dx = c.x - 1 * S;
-      out.push({ y: c.y, el: A.still("t-schooldesk", dx, c.y) });
-      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still(A.SIZE["t-laptop-side"] ? "t-laptop-side" : "t-laptop", dx + 7 * S, c.y - 17 * S) });
+      // in the materials of the machine above (art-src/classdesks.py); the seeing mirror on it wakes while somebody
+      // works there (runes running down the glass) and sleeps, black, while the desk is empty
+      const dx = c.x + CLASS_X * S, desk = `t-class-${c.look}`, seat = `t-classstool-${c.look}`;
+      out.push({ y: c.y, el: A.still(desk, dx, c.y) });
+      if (sitting.has(i)) out.push({ y: c.y + 0.01, el: A.still(`${desk}-on`, dx, c.y) });
       else out.push({ y: c.y - 0.05, el: A.still(seat, c.x + (CLASS_SEAT + 5) * S - A.w(seat) / 2, c.y - D2.lift * S) });
     });
     const extra = shells.length - Object.keys(this.classSeat).length;
@@ -3538,6 +3551,11 @@ export default class Office extends View {
       const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
       const [sx, sy, half] = D2.screens[deskName(i)];
       out.push({ x: dr.left + sx * S, y: pos.y - sy * S, r: 2 * half * S, color });
+    }
+    // the seeing mirrors somebody works at (set by classroom())
+    for (const c of this.mirrorsOn ?? []) {
+      const [sx, sy, half, color] = MIRRORS[c.look];
+      out.push({ x: c.x + (CLASS_X + sx) * S, y: c.y - sy * S, r: 2 * half * S, color });
     }
     return out;
   }

@@ -579,6 +579,42 @@
   "p-patron": [
    33,
    52
+  ],
+  "t-class-tulpar": [
+   29,
+   38
+  ],
+  "t-classstool-tulpar": [
+   15,
+   16
+  ],
+  "t-class-tulpar-on": [
+   29,
+   38
+  ],
+  "t-class-tengri": [
+   29,
+   40
+  ],
+  "t-classstool-tengri": [
+   15,
+   16
+  ],
+  "t-class-tengri-on": [
+   29,
+   40
+  ],
+  "t-class-tamga": [
+   29,
+   36
+  ],
+  "t-classstool-tamga": [
+   15,
+   15
+  ],
+  "t-class-tamga-on": [
+   29,
+   36
   ]
  },
  "ANIM": {
@@ -1609,6 +1645,9 @@
   "m-tulpar-max",
   "smoke-signal-fast",
   "smoke-signal-slow",
+  "t-class-tamga-on",
+  "t-class-tengri-on",
+  "t-class-tulpar-on",
   "w-torch",
   "w-torch-fx"
  ]
