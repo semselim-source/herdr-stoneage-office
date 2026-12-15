@@ -465,6 +465,10 @@ export default class Office extends View {
         if (!mine) throw new Error("seat held by someone else"); // wait (and settle beside it after a few tries)
         goal = hop ? goal : F.freeSpot({ x, y: F.clampY(y) }, others.taken);
         if (!goal) throw new Error("no free spot");
+        // The spot itself is taken (the walker gets the place beside it): an animal resting on it makes way. (The
+        // mammoth calf napping at the couch's end lay on the grill's serving spot: the courier stood beside it with
+        // the meat for good, and nobody could eat.)
+        if (!hop && Math.hypot(goal.x - x, goal.y - F.clampY(y)) > 2 && !["cat", "mammoth", "baby", "tortoise"].includes(key)) this.nudgeAnimals({ x, y }, cx, true);
         // a long walk that keeps running out of planning time gets more on each try (10 ms more per cut, up to 40)
         pts = F.plan({ x: from.x, y: F.clampY(from.y) }, { x: goal.x, y: F.clampY(goal.y) }, speed, tStart, others.movers, others.still,
           Math.min(40, 10 * (at?.cuts ?? 0)));
@@ -548,6 +552,15 @@ export default class Office extends View {
       if (pts) { o.pts = pts; o.until = pts[pts.length - 1].t; o.armed = null; }
       else { o.pts = [{ x: from.x, y: from.y, t: now }]; o.until = 0; o.waitUntil = now + 1200; cx.timer.after(1250, (cx) => cx.notify()); }
     }
+  }
+
+  // Standing still right beside a goal that is taken (`alt`), within `r` px of it (depth counts double): near enough
+  // for work done standing — hand the meat over, sweep, spray. Without this, three who each stood on or beside
+  // another's spot at the grill (courier, tortoise, mammoth calf) waited for each other for good.
+  beside(at, now, r) {
+    if (!at || !at.alt || now < at.until || at.waitUntil) return false;
+    const p = this.posOf(at, now);
+    return Math.hypot(p.x - at.gx, (p.y - at.gy) * 2) < r;
   }
 
   // Where a walker is right now, between the points of its path.
@@ -1539,10 +1552,11 @@ export default class Office extends View {
   }
 
   // Animals resting near `goal` get up and go elsewhere, so whoever needs that way in can pass.
-  nudgeAnimals(goal, cx) {
+  // `resting`: only animals that are not walking already (asked again and again while somebody waits beside the spot).
+  nudgeAnimals(goal, cx, resting = false) {
     const g = this.g;
     if (!g) return;
-    const S = g.S, near = (k) => { const a = this.at[k]; if (!a) return false; const p = this.posOf(a, Date.now()); return Math.abs(p.x - goal.x) < 45 * S && Math.abs(p.y - goal.y) < 22 * S; };
+    const S = g.S, near = (k) => { const a = this.at[k]; if (!a || (resting && Date.now() < a.until)) return false; const p = this.posOf(a, Date.now()); return Math.abs(p.x - goal.x) < 45 * S && Math.abs(p.y - goal.y) < 22 * S; };
     let moved = false;
     // (not while it runs to the toddler on a double-click: that errand ends by itself within 30 s)
     const errand = this.cat.goal === "baby" && Date.now() - this.cat.since < 30000;
@@ -1601,7 +1615,7 @@ export default class Office extends View {
     const c0 = this.critters.mammoth;
     if (!t) { if (c0.anim || c0.face) this.critters.mammoth = { x: c0.x, y: c0.y, since: c0.since }; return; }
     const at = this.at.mammoth;
-    const arrived = (key) => at && at.spot === `mammoth-${key}` && reached(at, now);
+    const arrived = (key) => at && at.spot === `mammoth-${key}` && (reached(at, now) || this.beside(at, now, 30 * S));
     const go = (key, x, y, extra = {}) => { this.critters.mammoth = { x, y, since: key, ...extra }; };
     const wake = (ms) => this.wakeAt("mammoth", now + Math.max(50, ms), cx);
     const tip = (x, y, face) => ({ x: x + face * 9 * S, y: y - 21 * S }); // the firefighter spray sprite's trunk end
@@ -1631,7 +1645,8 @@ export default class Office extends View {
         if (arrived("fire")) { t.phase = "spray"; t.until = now + 2600; wake(2630); }
       } else {
         go("fire", fx, fy, { face: -1, anim: "spray" });
-        this.jet = { from: tip(fx, fy, -1), to: target, kind: "fire" };
+        const mp = at ? this.posOf(at, now) : { x: fx, y: fy }; // (it may stand beside its spot)
+        this.jet = { from: tip(mp.x, mp.y, -1), to: target, kind: "fire" };
         if (now >= t.until) {
           const hp = (gr.hp ?? FIRE_HP) - t.water;
           if (hp <= 0) {
@@ -2914,7 +2929,7 @@ export default class Office extends View {
     const reach = m ? this.cleanSpot(m) : null;
     const at = m ? this.walk("tortoise", `mess-${m.id}`, reach.x, reach.y, pace(TORTOISE_WALK), cx) : this.walk("tortoise", "dock", dock.x, dock.y, pace(TORTOISE_WALK), cx);
     const here = this.posOf(at, now);
-    const arrived = m && now >= at.until && Math.hypot(here.x - reach.x, here.y - reach.y) < 6 * S;
+    const arrived = m && now >= at.until && (Math.hypot(here.x - reach.x, here.y - reach.y) < 6 * S || this.beside(at, now, 30 * S));
     const walking = m ? !arrived : now < at.until || at.waitUntil;
     if (m && !arrived && now >= at.until) {
       // never stuck on one mess: its walk is over but it is not there (the way stays blocked) — after 12 s of that,
@@ -3367,7 +3382,7 @@ export default class Office extends View {
     const leaving = run.arrivedAt != null && now >= run.arrivedAt + stay;
     const goal = leaving ? g.door : counter;
     const at = this.walk("courier", leaving ? "door" : "counter", goal.x, goal.y, pace(WALK), cx, g.door);
-    if (!leaving && run.arrivedAt == null && at.spot === "counter" && reached(at, now)) {
+    if (!leaving && run.arrivedAt == null && at.spot === "counter" && (reached(at, now) || this.beside(at, now, 36 * g.S))) {
       run.arrivedAt = now;
       this.wakeAt("courier-swap", now + stay / 2, cx);
       this.wakeAt("courier-leave", now + stay, cx);
