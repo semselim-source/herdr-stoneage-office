@@ -1618,7 +1618,9 @@ export default class Office extends View {
     const arrived = (key) => at && at.spot === `mammoth-${key}` && (reached(at, now) || this.beside(at, now, 30 * S));
     const go = (key, x, y, extra = {}) => { this.critters.mammoth = { x, y, since: key, ...extra }; };
     const wake = (ms) => this.wakeAt("mammoth", now + Math.max(50, ms), cx);
-    const tip = (x, y, face) => ({ x: x + face * 9 * S, y: y - 21 * S }); // the firefighter spray sprite's trunk end
+    // Where the water cone painted in the spray sprite leaves the sprite (its mouth, 33 px wide sprite standing on
+    // x: the right edge facing right, the left edge facing left), one pixel inside so the two overlap.
+    const tip = (x, y, face) => ({ x: x + (face > 0 ? 16 : -15) * S, y: y - 24.5 * S });
     // The jar can be reached from either side: the side nobody is standing at, and the other one if it has not
     // got there within 8 s (someone chatting by the jar used to keep it waiting there for good).
     const jarSpot = (side) => ({ x: side < 0 ? g.coolerX - 12 * S : g.coolerX + A.w("cooler") + 12 * S, y: g.base.cooler + 4 * S, face: side < 0 ? 1 : -1 });
@@ -1646,7 +1648,8 @@ export default class Office extends View {
       } else {
         go("fire", fx, fy, { face: -1, anim: "spray" });
         const mp = at ? this.posOf(at, now) : { x: fx, y: fy }; // (it may stand beside its spot)
-        this.jet = { from: tip(mp.x, mp.y, -1), to: target, kind: "fire" };
+        // (water only while it stands and sprays: the walking sprite has no cone for the jet to continue)
+        if (!at || now >= at.until) this.jet = { from: tip(mp.x, mp.y, -1), to: target, kind: "fire", face: -1 };
         if (now >= t.until) {
           const hp = (gr.hp ?? FIRE_HP) - t.water;
           if (hp <= 0) {
@@ -1687,7 +1690,8 @@ export default class Office extends View {
       if (t.phase === "spray") {
         go("aim", t.tx, ty, { face: t.face, anim: "spray" });
         const b = this.birdAt(now) ?? bird;
-        if (b) this.jet = { from: tip(t.tx, ty, t.face), to: b, kind: "bird" };
+        const bp = at ? this.posOf(at, now) : { x: t.tx, y: ty }; // (it may stand beside its spot)
+        if (b && (!at || now >= at.until)) this.jet = { from: tip(bp.x, bp.y, t.face), to: b, kind: "bird", face: t.face };
         if (now >= t.until) {
           // Sent by a double-click it never misses: the jet follows the bird, so any bird still in the room is hit
           // (checking the distance at the end missed it: the bird flies ~380 px during the 1.6 s spray). If the bird
@@ -1829,11 +1833,12 @@ export default class Office extends View {
       .cursor_pointer().on_click((_e, cx) => this.poke("bird", "bird", cx))];
   }
 
-  // The water jet from the calf's trunk: droplets along an arc, with a splash where it lands.
-  // Tüylü's trunk jet, drawn each frame while it sprays (about ten frames a second, only then): a ballistic arc
-  // that rises higher the farther the target is; a solid glassy stream for the first half that breaks up into
-  // droplets flowing along the rest; at the target a splash (droplets flung out and falling back), mist, and over
-  // a fire white steam rising. With reduced motion it is the same picture, standing still.
+  // Tüylü's trunk jet, drawn each frame while it sprays (about twenty frames a second, only then). The spray
+  // sprite already shows a cone of water leaving the trunk, so this continues that cone: it starts at the cone's
+  // mouth, leaves in the cone's direction, and is built from the same square pixels and the same three colours
+  // (no smooth lines: those looked like a second, different water laid over the sprite). A thick stream with a
+  // foam-white upper edge that thins out, breaks into runs of pixels and then single drops; at the target a
+  // crown of drops and mist, and over a fire white steam. With reduced motion it is the same picture, still.
   waterJet(W, H) {
     const j = this.jet;
     if (!j) { this.jetT0 = null; return []; }
@@ -1842,84 +1847,79 @@ export default class Office extends View {
     if (!still) this.wakeAt("jet", now + 50, this.cxNow); // only while spraying (a few seconds)
     const T = still ? 0 : now, age = still ? 1e9 : now - this.jetT0;
     const { from: p0, to: p2 } = j;
+    const face = j.face ?? (p2.x >= p0.x ? 1 : -1);
     const d = Math.hypot(p2.x - p0.x, p2.y - p0.y);
-    // the arc: a quadratic curve lifted by the distance (water under pressure, falling to its target)
-    const c = { x: (p0.x + p2.x) / 2, y: Math.min(p0.y, p2.y) - Math.max(22 * S, d * 0.32) };
+    // the arc: it leaves along the painted cone (about 15 degrees up, outward) and bends over to its target
+    const k = Math.min(Math.max(d * 0.42, 14 * S), 70 * S);
+    const c = { x: p0.x + face * 0.966 * k, y: p0.y - 0.259 * k - d * 0.06 };
     const at = (t) => { const u = 1 - t; return { x: u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * c.y + t * t * p2.y }; };
-    const nrm = (t) => { // unit normal of the arc at t (for ripples across the stream)
-      const dx = 2 * (1 - t) * (c.x - p0.x) + 2 * t * (p2.x - c.x), dy = 2 * (1 - t) * (c.y - p0.y) + 2 * t * (p2.y - c.y);
-      const l = Math.hypot(dx, dy) || 1; return { x: -dy / l, y: dx / l };
-    };
-    const snap = (v) => Math.round(v / S) * S;              // on the sprite pixel grid (pixel art, no soft dots)
-    const px = (x, y, w, h, color, alpha) => div().absolute().left(snap(x)).top(snap(y)).w(Math.max(S, snap(w))).h(Math.max(S, snap(h))).bg(color).opacity(alpha);
-    const front = Math.min(1, age / 380);                    // the stream shoots out of the trunk and reaches the target
-    const BREAK = 0.58;                                       // where the solid stream breaks up into drops
+    const tan = (t) => ({ x: 2 * (1 - t) * (c.x - p0.x) + 2 * t * (p2.x - c.x), y: 2 * (1 - t) * (c.y - p0.y) + 2 * t * (p2.y - c.y) });
+    const snap = (v) => Math.round(v / S) * S;              // on the sprite pixel grid
+    const px = (x, y, w, h, color, alpha = 1) => div().absolute().left(snap(x)).top(snap(y)).w(Math.max(S, snap(w))).h(Math.max(S, snap(h))).bg(color).opacity(alpha);
+    const BLUE = "#4ba0c1", PALE = "#9db7cb", FOAM = "#ffffff", DEEP = "#3a86a8"; // the sprite's water colours (+ a shade)
+    const front = Math.min(1, age / 380);                    // the stream shoots out and reaches the target
+    const BREAK = 0.55;                                       // where the solid stream starts to break up
+    const low = U.q() === "low";
+    const step = low ? 2 : 1;                                 // one column per sprite pixel (two on low quality)
+    const len = (Math.hypot(c.x - p0.x, c.y - p0.y) + Math.hypot(p2.x - c.x, p2.y - c.y) + d) / 2;
+    const N = Math.max(8, Math.round(len / (S * step)));
+    const tick = Math.floor(T / 70);                          // the pattern travels along the stream, a pixel a tick
     const els = [];
-    // 1) the solid stream: a tapering body (dark edge, light body, bright core on its upper side) with a travelling
-    //    ripple, from the trunk to where it breaks up (or to its front while it is still shooting out)
-    const solidEnd = Math.min(BREAK, front);
-    const seg = (t0, t1, w, color, alpha, lift = 0) => {
-      const b = PathBuilder.stroke(w);
-      for (let k = 0; k <= 8; k++) {
-        const t = t0 + ((t1 - t0) * k) / 8, p = at(t), n = nrm(t);
-        const r = Math.sin(t * 34 - T / 45) * 0.5 * S * t;   // the ripple grows along the stream
-        const x = p.x + n.x * (r + lift), y = p.y + n.y * (r + lift);
-        k ? b.line_to(x, y) : b.move_to(x, y);
+    let lastKey = "";
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      if (t > front) break;
+      const p = at(t), g = tan(t), flat = Math.abs(g.x) >= Math.abs(g.y);
+      const run = ((i - tick) % 12 + 12) % 12;               // position in the travelling pattern
+      if (t <= BREAK) {
+        // 1) the solid stream: as thick as the cone's mouth (6 px), thinning to 3; foam on its upper side,
+        //    a darker pixel underneath
+        const w = Math.max(3, Math.round(6 - 3 * (t / BREAK))) + (run === 5 && t > 0.12 ? 1 : 0);
+        const key = flat ? `x${snap(p.x)}` : `y${snap(p.y)}`;
+        if (key === lastKey) continue;
+        lastKey = key;
+        const foam = run < 3 || run === 7 ? FOAM : PALE;
+        if (flat) {
+          const top = p.y - (w * S) / 2;
+          els.push(px(p.x, top, S * step, w * S, BLUE), px(p.x, top, S * step, S, foam), px(p.x, top + (w - 1) * S, S * step, S, DEEP));
+          if (w > 4) els.push(px(p.x, top + S, S * step, S, run % 2 ? PALE : FOAM));
+        } else {
+          // (steep part: rows instead of columns, the foam on the outer side)
+          const left = p.x - (w * S) / 2, outer = face * (g.y < 0 ? 1 : -1) > 0 ? (w - 1) * S : 0;
+          els.push(px(left, p.y, w * S, S * step, BLUE), px(left + outer, p.y, S, S * step, foam), px(left + (w - 1) * S - outer, p.y, S, S * step, DEEP));
+        }
+      } else {
+        // 2) the break-up: runs of pixels with growing gaps, then single drops that wander off the line; every
+        //    twelfth one tears off and falls away
+        const ph = (t - BREAK) / (1 - BREAK);
+        const gap = ph < 0.35 ? run % 6 === 5 : ph < 0.7 ? run % 4 >= 2 : run % 3 !== 0;
+        if (gap) continue;
+        const w = ph < 0.35 ? 3 : ph < 0.7 ? 2 : 1;
+        const off = (((i * 7) % 5) - 2) * S * ph * 1.4;
+        const fall = run === 9 ? ph * ph * 10 * S : 0;
+        const x = flat ? p.x : p.x + off - (w * S) / 2, y = (flat ? p.y + off - (w * S) / 2 : p.y) + fall;
+        els.push(px(x, y, flat ? S * step : w * S, flat ? w * S : S * step, run % 4 === 0 ? FOAM : run % 4 === 1 ? PALE : BLUE));
+        if (w > 1) els.push(flat ? px(x, y, S * step, S, FOAM) : px(x, y, S, S * step, FOAM));
       }
-      return globalThis.window.paint_path(b.build(), Background.solid(color).opacity(alpha)).absolute().left(0).top(0).size_full();
-    };
-    const body = [];
-    // (many short pieces, each overlapping the next, so the taper has no visible steps)
-    const P = 9;
-    for (let k = 0; k < P; k++) {
-      const t0 = Math.max(0, (solidEnd * k) / P - 0.006), t1 = (solidEnd * (k + 1)) / P + 0.006, f = k / P;
-      body.push(seg(t0, t1, (6.4 - 3.6 * f) * S, "#2a74bd", 0.92));          // edge
-      body.push(seg(t0, t1, (4.6 - 2.6 * f) * S, "#5aa8ec", 0.96));          // body
-      body.push(seg(t0, t1, (2.4 - 1.3 * f) * S, "#9fd3f8", 0.9));           // inner light
-      body.push(seg(t0, t1, (1.0 - 0.4 * f) * S, "#f2fbff", 0.95, -1.3 * S)); // highlight on the upper side
     }
-    els.push(div().absolute().left(0).top(0).w(W).h(H).children(body));
-    // 2) the break-up: beads strung along the rest of the arc, getting smaller and wandering off the line; every
-    //    fifth one tears off and falls away under gravity
-    const M = { low: 14, balanced: 30, high: 44 }[U.q()] ?? 30;
-    for (let i = 0; i < M; i++) {
-      const ph = ((T / 560) + i / M) % 1, t = BREAK + ph * (1 - BREAK);
-      if (t > front) continue;
-      const p = at(t), n = nrm(t), off = Math.sin(i * 12.9898 + T / 300) * 1.8 * S * ph;
-      const drop = i % 5 === 0 ? ph * ph * 16 * S : 0;
-      // bigger beads first, then a spray of small ones; a few stretched along their way
-      const sz = ((i % 4 === 0 ? 3.6 : 2.6) - ph * 1.4) * S, long = i % 3 === 0 ? 1.6 : 1;
-      els.push(px(p.x + n.x * off - sz / 2, p.y + n.y * off - sz / 2 + drop, sz * long, sz, i % 3 ? "#6fb8f0" : "#e8f7ff", 0.95 - ph * 0.3));
-    }
-    // a little spray right at the trunk
-    for (let k = 0; k < 4; k++) {
-      const ph = ((T / 300) + k / 4) % 1, p = at(0.04), n = nrm(0.04);
-      els.push(px(p.x + n.x * (k - 1.5) * 2 * S + ph * 3 * S, p.y + n.y * (k - 1.5) * 2 * S - ph * 2 * S, S, S, "#cfeeff", 0.8 * (1 - ph)));
-    }
-    // 3) the impact (once the stream has arrived): a crown of drops thrown up and out that fall back, a ring
-    //    spreading where it lands, and mist
+    // 3) the impact (once the stream has arrived): a crown of square drops thrown up and out that fall back,
+    //    (square pixels like the rest: a soft round mist patch looked pasted on)
     if (front >= 1) {
-      const K = { low: 12, balanced: 22, high: 32 }[U.q()] ?? 22;
-      for (let k = 0; k < K; k++) {
-        const ph = ((T / 640) + k / K) % 1;
-        const ang = -Math.PI * (0.08 + 0.84 * ((k * 0.618) % 1)), v = 0.6 + ((k * 0.37) % 0.7);
-        const x = p2.x + Math.cos(ang) * v * ph * 24 * S, y = p2.y + Math.sin(ang) * v * ph * 20 * S + ph * ph * 24 * S;
-        const sz = (2.8 - ph * 1.6) * S;
-        els.push(px(x - sz / 2, y - sz / 2, sz, sz, k % 2 ? "#a9dcff" : "#e8f7ff", 1 - ph));
+      const K = { low: 10, balanced: 18, high: 26 }[U.q()] ?? 18;
+      for (let q = 0; q < K; q++) {
+        const ph = ((T / 640) + q / K) % 1;
+        const ang = -Math.PI * (0.08 + 0.84 * ((q * 0.618) % 1)), v = 0.6 + ((q * 0.37) % 0.7);
+        const x = p2.x + Math.cos(ang) * v * ph * 22 * S, y = p2.y + Math.sin(ang) * v * ph * 18 * S + ph * ph * 22 * S;
+        const sz = ph < 0.45 ? 2 * S : S;
+        els.push(px(x - sz / 2, y - sz / 2, sz, sz, [FOAM, PALE, BLUE][q % 3], ph < 0.75 ? 1 : 0.6));
       }
-      for (let k = 0; k < 2; k++) {
-        const ph = ((T / 700) + k / 2) % 1, rw = (6 + ph * 20) * S, rh = (2 + ph * 4) * S;
-        els.push(div().absolute().left(Math.round(p2.x - rw)).top(Math.round(p2.y + 3 * S - rh)).w(Math.round(2 * rw)).h(Math.round(2 * rh))
-          .rounded_full().border_1().border_color("#e8f7ff").opacity(0.55 * (1 - ph)));
-      }
-      els.push(div().absolute().left(Math.round(p2.x - 13 * S)).top(Math.round(p2.y - 10 * S)).w(26 * S).h(18 * S).rounded_full().bg("#d6f0ff").opacity(0.2));
-      els.push(div().absolute().left(Math.round(p2.x - 7 * S)).top(Math.round(p2.y - 6 * S)).w(14 * S).h(10 * S).rounded_full().bg("#eef9ff").opacity(0.3));
     }
-    // 4) over a fire: steam billowing up and drifting, the bigger the higher
-    if (j.kind === "fire" && front >= 1) for (let k = 0; k < 7; k++) {
-      const ph = ((T / 1100) + k / 7) % 1, r = (3 + ph * 9) * S;
-      els.push(div().absolute().left(Math.round(p2.x - r + (k - 3) * 3 * S + Math.sin(T / 400 + k) * 3 * S)).top(Math.round(p2.y - 6 * S - ph * 28 * S - r))
-        .size(Math.round(2 * r)).rounded_full().bg(k % 2 ? "#f4f4f2" : "#dfe4e8").opacity(0.5 * (1 - ph)));
+    // 4) over a fire: steam rising and drifting, in puffs of a few square pixels that thin out as they climb
+    if (j.kind === "fire" && front >= 1) for (let q = 0; q < 7; q++) {
+      const ph = ((T / 1100) + q / 7) % 1;
+      const x = p2.x + (q - 3) * 3 * S + Math.sin(T / 400 + q) * 2 * S, y = p2.y - 6 * S - ph * 26 * S;
+      const a = 0.75 * (1 - ph), big = ph < 0.5 ? 3 : 2, col = q % 2 ? "#f4f4f2" : "#dfe4e8";
+      els.push(px(x, y, big * S, big * S, col, a), px(x + big * S, y + S, 2 * S, 2 * S, col, a * 0.8), px(x - S, y - S, 2 * S, S, "#ffffff", a * 0.7));
     }
     return els;
   }
