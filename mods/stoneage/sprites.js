@@ -2,7 +2,7 @@
 // SIZE: stills, [w, h]. ANIM: loops, [w, h, dx, dy] from the point between the feet.
 // CAST: the coworkers. LIVE: props that are animations (.webp) rather than stills (.png).
 export const CAST = ["sef", "kodcu", "yerli", "kaya", "cakil", "patron"];
-export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-fx", "counter-half", "counter-little", "counter-raw", "desk-ang-a-alert", "desk-ang-a-alert-l", "desk-ang-a-code", "desk-ang-a-code-l", "desk-ang-a-done", "desk-ang-a-done-l", "desk-ang-a-rest", "desk-ang-a-rest-l", "desk-ang-b-alert", "desk-ang-b-alert-l", "desk-ang-b-code", "desk-ang-b-code-l", "desk-ang-b-done", "desk-ang-b-done-l", "desk-ang-b-rest", "desk-ang-b-rest-l", "fishtank", "floorlamp", "hearth", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "t-class-tamga-on", "t-class-tengri-on", "t-class-tulpar-on", "w-torch", "w-torch-fx"];
+export const LIVE = ["claw", "clock-ring", "counter", "counter-bones", "counter-charred", "counter-fire", "counter-fx", "counter-half", "counter-little", "counter-raw", "desk-ang-a-alert", "desk-ang-a-alert-l", "desk-ang-a-code", "desk-ang-a-code-l", "desk-ang-a-done", "desk-ang-a-done-l", "desk-ang-a-rest", "desk-ang-a-rest-l", "desk-ang-b-alert", "desk-ang-b-alert-l", "desk-ang-b-code", "desk-ang-b-code-l", "desk-ang-b-done", "desk-ang-b-done-l", "desk-ang-b-rest", "desk-ang-b-rest-l", "fishtank", "floorlamp", "hearth", "m-mergen-busy", "m-mergen-idle", "m-tamga-alarm", "m-tamga-busy", "m-tamga-idle", "m-tamga-ok", "m-tengri-busy", "m-tengri-double", "m-tengri-idle", "m-tengri-overload", "m-tulpar-busy", "m-tulpar-drink", "m-tulpar-idle", "m-tulpar-max", "smoke-signal-fast", "smoke-signal-slow", "t-class-tamga-on", "t-class-tengri-on", "t-class-tulpar-on", "w-torch", "w-torch-fx"];
 export const SIZE = {
   "p-sef": [37, 52],
   "p-kodcu": [26, 52],
@@ -158,6 +158,8 @@ export const SIZE = {
   "t-class-tamga": [29, 36],
   "t-classstool-tamga": [15, 15],
   "t-class-tamga-on": [29, 36],
+  "m-mergen-idle": [52, 66],
+  "m-mergen-busy": [54, 69],
   "t-schooldesk": [25, 32],
   "t-laptop-side": [15, 17],
   "arcade": [38, 56],

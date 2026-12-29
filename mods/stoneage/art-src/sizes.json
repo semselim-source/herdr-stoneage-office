@@ -615,6 +615,14 @@
   "t-class-tamga-on": [
    29,
    36
+  ],
+  "m-mergen-idle": [
+   52,
+   66
+  ],
+  "m-mergen-busy": [
+   54,
+   69
   ]
  },
  "ANIM": {
@@ -1631,6 +1639,8 @@
   "desk-ang-b-rest-l",
   "floorlamp",
   "hearth",
+  "m-mergen-busy",
+  "m-mergen-idle",
   "m-tamga-alarm",
   "m-tamga-busy",
   "m-tamga-idle",

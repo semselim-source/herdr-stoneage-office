@@ -10,7 +10,7 @@ const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 
 export function addSample(hist, pulse, now) {
   const st = readPulse(pulse);
   const out = {};
-  for (const m of ["m-tulpar", "m-tengri", "m-tamga"]) {
+  for (const m of ["m-mergen", "m-tulpar", "m-tengri", "m-tamga"]) {
     const s = st[m] ?? {};
     const up = s.level === "offline" ? false : s.level === "unknown" ? null : true;
     const keep = (hist?.[m] ?? []).filter((x) => x && x.t > now - HIST_MS && x.t <= now);
@@ -19,8 +19,30 @@ export function addSample(hist, pulse, now) {
   return out;
 }
 
+// The model lines of a card: what is in memory now, then what is installed (two names a line; the ones in memory
+// marked ●). "Installed" comes from the probe's `installed` list; a probe without it (null) shows no such lines.
+const cleanList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : null);
+// a model's name as shown: without the default tag
+export const modelName = (x) => x.replace(/:latest$/, "");
+
+function modelLines(tx, loaded, installed, known) {
+  const out = [[tx.models, loaded.length ? loaded.join(", ") : known ? tx.noModels : "?"]];
+  const inst = Array.isArray(installed) ? installed.filter((x) => typeof x === "string" && x) : null;
+  if (!inst) return out;
+  if (!inst.length) return [...out, [tx.installed(0), tx.noneInstalled]];
+  const base = (x) => x.replace(/:latest$/, "");
+  const on = new Set(loaded.map(base));
+  const names = inst.map((x) => (on.has(base(x)) ? `● ${base(x)}` : base(x)));
+  for (let i = 0; i < names.length; i += 2) out.push([i === 0 ? tx.installed(inst.length) : "", names.slice(i, i + 2).join(", ")]);
+  return out;
+}
+
 // pulse: the probe line; m: machine; hist: addSample's result; now: ms; tx: strings (TX.card).
 // Returns { title, level, lines: [[label, value]], graphs: [{ label, values: [0..1 | null], kind }] }.
+// GPU machines and this computer also carry the same facts in parts, for the drawn card (main.js machineCard):
+//   stats:  [{ label, value, frac: 0..1 | null }]   the tiles under the title (load, memory, temperature)
+//   models: { loaded: [names], installed: [names] | null, known }   null installed: the probe has no such list
+//   rows:   [[label, value]]                         what is left for plain rows (last backup)
 export function cardModel(pulse, m, hist, now, tx) {
   const st = readPulse(pulse)[m] ?? { level: "unknown" };
   const name = m.slice(2).toUpperCase();
@@ -46,6 +68,31 @@ export function cardModel(pulse, m, hist, now, tx) {
       graphs: [{ label: tx.upGraph, kind: "up", values: series((x) => (x.up == null ? null : x.up ? 1 : 0)) }],
     };
   }
+  if (m === "m-mergen") {
+    // this computer: the models loaded in its Ollama, memory in use, CPU load (no GPU or temperature reading)
+    const o = pulse?.mergen ?? {};
+    const ns = Array.isArray(o.modelNames) ? o.modelNames.filter((x) => typeof x === "string" && x) : [];
+    const mem = num(o.mem), memTotal = num(o.memTotal), modelMem = num(o.modelMem), cpu = num(o.cpu);
+    const gb = (mib) => (mib / 1024).toFixed(1);
+    return {
+      title: name, level: st.level,
+      lines: [
+        ...modelLines(tx, ns, o.installed, st.models != null),
+        ...(modelMem ? [["", `${gb(modelMem)} GB ${tx.modelMem}`]] : []),
+        [tx.ram, mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB (${Math.round((mem / memTotal) * 100)} %)` : "?"],
+        [tx.cpu, cpu == null ? "?" : `${cpu} %`],
+        [tx.ollama, st.models == null ? tx.ollamaDown : tx.ollamaUp],
+      ],
+      stats: [
+        { label: tx.cpuShort, value: cpu == null ? "?" : `${cpu} %`, frac: cpu == null ? null : cpu / 100 },
+        { label: tx.ram, value: mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB` : "?", frac: mem != null && memTotal ? mem / memTotal : null },
+        { label: tx.ollama, value: st.models == null ? tx.ollamaDown : tx.ollamaUp, frac: null, bad: st.models == null },
+      ],
+      models: { loaded: ns, installed: cleanList(o.installed), known: st.models != null },
+      rows: [],
+      graphs: [{ label: tx.cpuGraph, kind: "gpu", values: series((x) => (x.gpu == null ? null : Math.min(1, x.gpu / 100))) }],
+    };
+  }
   const p = pulse?.[m.slice(2)] ?? {};
   const names = Array.isArray(p.modelNames) ? p.modelNames.filter((x) => typeof x === "string" && x) : [];
   if (m === "m-tulpar" && (num(pulse?.llama) ?? 0) > 0) names.push("gpt-oss-120b (llama.cpp)");
@@ -58,11 +105,20 @@ export function cardModel(pulse, m, hist, now, tx) {
   return {
     title: name, level: st.level,
     lines: [
-      [tx.models, names.length ? names.join(", ") : st.models == null ? "?" : tx.noModels],
+      ...modelLines(tx, names, p.installed, st.models != null),
       [tx.vram, vram],
       [tx.temp, temp],
       [tx.lastBackup, ago(p.lastBackup)],
     ],
+    stats: [
+      { label: tx.gpuShort, value: st.gpu == null ? "?" : `${st.gpu} %`, frac: st.gpu == null ? null : st.gpu / 100 },
+      { label: tx.vram, value: mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB` : modelMem != null ? (modelMem > 0 ? `${gb(modelMem)} GB` : "—") : "?",
+        frac: mem != null && memTotal ? mem / memTotal : null },
+      { label: tx.temp, value: gt == null && ct == null ? "?" : `${Math.max(gt ?? 0, ct ?? 0)}°`, frac: gt == null && ct == null ? null : Math.max(0, Math.min(1, (Math.max(gt ?? 0, ct ?? 0) - 30) / 60)),
+        hot: Math.max(gt ?? 0, ct ?? 0) },
+    ],
+    models: { loaded: names, installed: cleanList(p.installed), known: st.models != null },
+    rows: [[tx.lastBackup, ago(p.lastBackup)]],
     graphs: [
       { label: tx.gpuGraph, kind: "gpu", values: series((x) => (x.gpu == null ? null : Math.min(1, x.gpu / 100))) },
       { label: tx.tempGraph, kind: "temp", values: series((x) => (x.temp == null ? null : Math.max(0, Math.min(1, (x.temp - 30) / 60)))), raw: series((x) => x.temp) },

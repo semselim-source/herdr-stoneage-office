@@ -111,6 +111,9 @@ PROPS = {
     "m-tamga-idle": ("m-tamga-idle.gif", "h", 56),
     "m-tamga-alarm": ("m-tamga-alarm.gif", "h", 56),
     "m-tamga-ok": ("m-tamga-ok.gif", "h", 56),
+    # MERGEN (the control station): a stone-slab laptop with a fox scribe; busy is taller by the sparks over the screen
+    "m-mergen-idle": ("m-mergen-idle.gif", "h", 66),
+    "m-mergen-busy": ("m-mergen-busy.gif", "h", 69),
 }
 
 WHITE_BG = {"torch.gif"}

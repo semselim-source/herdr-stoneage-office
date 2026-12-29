@@ -183,6 +183,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 
 - **Programs it runs:**
   - Machine corner: every 30 s `exec("sh", ["<home>/SAKRU-AI-LAB/scripts/lab-pulse.sh"])`. That is the author's own lab script. Without it (or until it has once answered valid JSON) the corner is not drawn at all, and the social area takes its room. The choice is remembered in `localStorage` `office.machines`.
+  - The computer the office runs on stands in the corner as well (a stone-slab laptop with a fox scribe: asleep when idle, typing when busy). It needs no lab script: `main.js` `LOCAL_PROBE` reads it every 30 s with one read-only `sh -c` (models loaded and installed in a local Ollama on `127.0.0.1:11434`, memory in use, CPU load); without Ollama it still shows the CPU load. Each machine's card lists what is in memory and what is installed as separate things.
   - To use the corner, point `PULSE` in `main.js` at your own script that prints one JSON line:
     `{"tulpar":{"up":true,"gpu":<0-100|-1>,"mem":<MiB|-1>,"memTotal":<MiB|-1>,"models":<n|-1>,"gpuTemp":<°C|-1>,"cpuTemp":<°C|-1>,"modelNames":[…],"modelMem":[<MiB>…],"lastBackup":"<time>"},"tengri":{…same…},"llama":<n>,"botPRs":<n>,"tamga":{"up":true,"backup":<bool>,"backups":"ok|warn|unknown"}}`.
     Missing records and `-1` values show as unknown, never as 0.

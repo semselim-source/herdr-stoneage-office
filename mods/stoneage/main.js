@@ -21,7 +21,7 @@ import { depthSort, nextCrossing } from "./depth.js";
 import * as T from "./talk.js";
 import * as P from "./pokes.js";
 import { readPulse, heatState } from "./telemetry.js";
-import { addSample, cardModel } from "./machinecard.js";
+import { addSample, cardModel, modelName } from "./machinecard.js";
 import { labEvents } from "./labevents.js";
 import { taskTitle, lastWords, orcaRows } from "./orcacard.js";
 import { observe as scoreObserve, scoreView, hm } from "./scorecard.js";
@@ -46,7 +46,35 @@ const WALK = 0.042, CAT_WALK = 0.0219, PET_WALK = { mammoth: 0.0167, baby: 0.009
 // answered with valid JSON (remembered in localStorage "office.machines"); elsewhere the corner is not drawn and
 // the social area takes its room. See RECIPE.md for the JSON it expects.
 const PULSE = "SAKRU-AI-LAB/scripts/lab-pulse.sh";
-const MACHINES = ["m-tulpar", "m-tengri", "m-tamga"];
+const MACHINES = ["m-mergen", "m-tulpar", "m-tengri", "m-tamga"];
+// the machines reached over the network: the three a Herdr machine can stand on, each with its row of school desks
+const REMOTE_MACHINES = MACHINES.filter((k) => k !== "m-mergen");
+// MERGEN is the computer this office runs on, so the lab probe does not report it; this second, local probe does:
+// the models loaded in its Ollama and the ones installed (raw /api/ps and /api/tags answers, or null), free memory in % (macOS memory_pressure), total
+// memory in bytes, the 1-minute load average and the number of cores. Read-only; a part it cannot read stays -1.
+const LOCAL_PROBE = `ps=$(curl -s -m 3 http://127.0.0.1:11434/api/ps 2>/dev/null); case "$ps" in '{'*) ;; *) ps=null;; esac
+tg=$(curl -s -m 3 http://127.0.0.1:11434/api/tags 2>/dev/null); case "$tg" in '{'*) ;; *) tg=null;; esac
+free=$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \\([0-9]*\\)%.*/\\1/p')
+printf '{"ps":%s,"tags":%s,"free":%s,"memTotal":%s,"load":%s,"ncpu":%s}' "$ps" "$tg" "\${free:--1}" "$(sysctl -n hw.memsize 2>/dev/null || echo -1)" "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2+0}')" "$(sysctl -n hw.ncpu 2>/dev/null || echo -1)"`;
+// LOCAL_PROBE's line → the record telemetry.js reads for "m-mergen" (same field names as the lab probe's nodes)
+function localRecord(stdout) {
+  let v; try { v = JSON.parse(stdout.trim()); } catch { return null; }
+  if (!v || typeof v !== "object") return null;
+  const n = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null);
+  const ms = Array.isArray(v.ps?.models) ? v.ps.models : null;
+  const total = n(v.memTotal), free = n(v.free), load = n(v.load), ncpu = n(v.ncpu);
+  const mib = (b) => Math.round(b / 1048576);
+  return {
+    up: true,
+    cpu: load != null && ncpu ? Math.min(100, Math.round((load / ncpu) * 100)) : -1,
+    mem: total != null && free != null ? mib(total * (1 - Math.min(100, free) / 100)) : -1,
+    memTotal: total != null ? mib(total) : -1,
+    models: ms ? ms.length : -1,
+    modelNames: ms ? ms.map((m) => m?.name).filter((x) => typeof x === "string") : [],
+    modelMem: ms ? mib(ms.reduce((a, m) => a + (n(m?.size) ?? 0), 0)) : -1,
+    installed: Array.isArray(v.tags?.models) ? v.tags.models.map((m) => m?.name).filter((x) => typeof x === "string" && x).sort().slice(0, 16) : null,
+  };
+}
 // states whose picture reaches beyond the machine's body (the drinking raptor and its bowl, flames and pebbles):
 // [x, y] in sprite px from the body's left foot to the picture's, so the machine never jumps between states
 const MACHINE_SHIFT = { "m-tulpar-drink": [-8, 5], "m-tengri-overload": [-6, 3] };
@@ -195,12 +223,14 @@ export default class Office extends View {
     cx.timer.every(30000, (cx) => { this.now = new Date(); cx.notify(); });
     this.pulse = null;
     if (!checking()) {
-      const probe = (cx) => exec("sh", [`${home()}/${PULSE}`], { timeout: 20000 })
-        .then((r) => {
+      const probe = (cx) => Promise.all([exec("sh", [`${home()}/${PULSE}`], { timeout: 20000 }),
+        exec("sh", ["-c", LOCAL_PROBE], { timeout: 8000 }).then((l) => localRecord(l.stdout)).catch(() => null)])
+        .then(([r, local]) => {
           // Kept as read; telemetry.js checks each machine on its own (a missing or unreadable part is "unknown").
           try {
             const v = JSON.parse(r.stdout.trim());
             this.pulse = v && typeof v === "object" ? v : null;
+            if (this.pulse && local) this.pulse.mergen = local; // this computer's own reading (LOCAL_PROBE)
           } catch { this.pulse = null; }
           if (this.pulse && !this.probeOn) { this.probeOn = true; saveNumber("office.machines", 1); }
           // the machine cards' last 30 minutes (machinecard.js), kept across reloads
@@ -719,7 +749,9 @@ export default class Office extends View {
       // Dino's nest on the floor right beside the stone tower, on its right
       if (nestW) place("dinonest", nestX, baseBehind(L, patchY + 6 * S, S));
     }
-    place("cooler", Math.round(jarX - coolerW / 2), baseBehind(L, patchY + 6 * S, S));
+    // (owner, 2026-12-29: the jar stands in front of the corridor, on lane 4, not at the wall; same x as before.
+    // Its rug, the chat ring and the calf's filling place all follow base.cooler.)
+    place("cooler", Math.round(jarX - coolerW / 2), baseInFront(L, lane4, DEPTH.cooler, S));
     // the grill at the social area's front left, clear of the chat ring round the jar (whose back-left place used
     // to fall right behind it, hiding whoever stood there)
     const ringLeft = jarX - 62 * S;
@@ -753,14 +785,16 @@ export default class Office extends View {
     // of plain shells on those machines sit here, each column at the desks of the machine above it (classroom()).
     const classroom = [];
     if ((this.hosts ?? []).length && !compact) {
-      const unit = 40 * S, gapC = 6 * S, x0c = xM + plan.margin, x1c = W - plan.margin - 4 * S;
+      // (the desks start under the first networked machine: MERGEN, this computer, has none in front of it)
+      const unit = 40 * S, gapC = 6 * S, x0c = mSlot[this.mkeys.find((k) => REMOTE_MACHINES.includes(k))]?.x ?? xM + plan.margin, x1c = W - plan.margin - 4 * S;
       const n = Math.max(0, Math.min(3, Math.floor((x1c - x0c - 8 * S + gapC) / (unit + gapC))));
       // (the back row reaches into the corridor here: at the room's right end nobody needs to pass through)
       [floorY, floorY - 15 * S].forEach((y, r) => {
         for (let k = 0; k < n; k++) {
-          const m = this.mslots?.[k];
+          // (MERGEN is this computer: no shells open "on" it, so it has no school desks)
+          const m = (this.mslots ?? []).filter((sl) => REMOTE_MACHINES.includes(sl.key))[k];
           classroom.push({ x: Math.round(x0c + (r === 1 ? 8 * S : 0) + k * (unit + gapC)), y, back: r === 1,
-            look: (m?.key ?? MACHINES[k]).slice(2), host: m?.host?.name ?? null });
+            look: (m?.key ?? REMOTE_MACHINES[k]).slice(2), host: m?.host?.name ?? null });
         }
       });
     }
@@ -2486,7 +2520,8 @@ export default class Office extends View {
     return els;
   }
 
-  // The machine corner: TULPAR's raptor runs its wheel while the GPU works, TENGRI's kiln roars,
+  // The machine corner: MERGEN's fox sleeps by its stone laptop and types when a model is loaded or the CPU works,
+  // TULPAR's raptor runs its wheel while the GPU works, TENGRI's kiln roars,
   // TAMGA's owl carves during the nightly backup. Offline machines go grey.
   machines(g) {
     const S = g.S;
@@ -2498,7 +2533,7 @@ export default class Office extends View {
       if (st.level === "unknown") return TX.unknown;
       if (st.level === "offline") return TX.offline;
       if (m === "m-tamga") return TX.backup[st.level] ?? TX.unknown;
-      const g1 = st.gpu == null ? TX.gpuUnknown : TX.gpu(st.gpu);
+      const g1 = m === "m-mergen" ? (st.cpu == null ? TX.cpuUnknown : TX.cpu(st.cpu)) : st.gpu == null ? TX.gpuUnknown : TX.gpu(st.gpu);
       const m1 = st.models == null ? TX.modelsUnknown : TX.models(st.models);
       const t1 = st.temp != null && ["hot", "fever", "cooling"].includes(this.heat?.[m]?.heat) ? ` · ${st.temp}°` : "";
       return (st.level === "warning" ? `${TX.level.warning} ${TX.vram(Math.round(st.vram * 100))}` : `${g1} · ${m1}`) + t1;
@@ -2563,7 +2598,8 @@ export default class Office extends View {
     });
   }
 
-  // Which machines stand in the corner, each on one of the three machine sprites: with the lab probe its three
+  // Which machines stand in the corner, each on one of the machine sprites: with the lab probe this computer
+  // (MERGEN, read by LOCAL_PROBE) and the probe's three
   // (TULPAR, TENGRI, TAMGA; a Herdr machine of the same name adds its connection to the card), else the first
   // three Herdr machines in order (named after them). None of either: no corner.
   machineSlots(hosts) {
@@ -2571,7 +2607,7 @@ export default class Office extends View {
       const label = key.slice(2).toUpperCase();
       return { key, label, host: hosts.find((h) => h.name.toLowerCase() === label.toLowerCase()) ?? null };
     });
-    return hosts.slice(0, MACHINES.length).map((host, i) => ({ key: MACHINES[i], label: host.name.toUpperCase(), host }));
+    return hosts.slice(0, REMOTE_MACHINES.length).map((host, i) => ({ key: REMOTE_MACHINES[i], label: host.name.toUpperCase(), host }));
   }
 
   // Each corner machine's state in telemetry.js's terms: the probe's reading, or for a Herdr machine its
@@ -2594,6 +2630,7 @@ export default class Office extends View {
     const sl = this.mslots.find((s1) => s1.key === m);
     const c = this.probeOn ? cardModel(this.pulse, m, this.pulseHist ?? {}, now, TX.card)
       : { title: sl?.label ?? m, level: this.mstate?.[m]?.level ?? "unknown", lines: [], graphs: [] };
+    const own = c.lines.length; // (lines after these are added here: Herdr, the morning check)
     // a machine added to Herdr: connected or not, and how many agents / plain shells run there
     const h = sl?.host;
     if (h) {
@@ -2608,28 +2645,68 @@ export default class Office extends View {
       if (!mr.ok) c.lines.push(["", mr.error]);
       if (mr.ok) for (const l of mr.lines.slice(0, 4)) c.lines.push(["", l]);
     }
-    const CW = m === "m-tamga" ? 250 : 210, BAR = 3, GH = 16; // (TAMGA: room for the morning check's error)
-    const col = (kind, v, raw) => kind === "up" ? (v ? U.LEVEL.idle : U.LEVEL.warning)
+    // The card: a dark slate with a header band (state dot, name, state badge), stat tiles with a gauge each,
+    // the models as chips (in memory: lit; installed only: dim), plain rows for the rest, and the 30-minute graphs.
+    const rich = Array.isArray(c.stats);
+    const CW = rich ? 244 : 250, BAR = 3, GH = 18, PAD = 7;
+    const INK = "#231a12", SLATE = "#3b342d", TILE = "#2a231c", RULE = "#6a6055";
+    const lc = U.LEVEL[c.level] ?? U.LEVEL.unknown;
+    const col = (kind, v, raw) => kind === "up" ? (v ? U.LEVEL.ok : U.LEVEL.warning)
       : kind === "temp" ? (raw >= 85 ? U.LEVEL.warning : raw >= 70 ? U.LEVEL.high : U.LEVEL.idle) : (v >= 0.8 ? U.LEVEL.high : v >= 0.1 ? U.LEVEL.active : U.LEVEL.idle);
-    const graph = (gr) => div().flex().flex_col().gap(1)
-      .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(gr.label))
-      .child(div().h(GH).flex().items_end().gap(0).bg(U.COLOR.ink).rounded(2).px(1).children(gr.values.map((v, i) =>
-        div().w(BAR).h(v == null ? 0 : Math.max(1, Math.round((gr.kind === "up" ? 1 : v) * (GH - 2)))).bg(v == null ? U.COLOR.ink : col(gr.kind, v, gr.raw?.[i])))));
-    const empty = c.graphs.every((gr) => gr.values.every((v) => v == null));
-    const card = div().id(`mcard-${m}`).w(CW).p(5).rounded(4).bg(U.COLOR.stoneDark).border_1().border_color(U.COLOR.stoneLight)
-      .flex().flex_col().gap(3).cursor_pointer().on_click((_e, cx) => { this.card = null; cx.notify(); })
+    const fracCol = (v) => (v >= 0.9 ? U.LEVEL.warning : v >= 0.75 ? U.LEVEL.high : v >= 0.1 ? U.LEVEL.active : U.LEVEL.idle);
+    const stateText = TX.level[c.level] ?? TX.backup[c.level] ?? (c.level === "offline" ? TX.offline : TX.unknown);
+    const last = (gr) => { for (let i = gr.values.length - 1; i >= 0; i--) if (gr.values[i] != null) return gr.kind === "temp" ? `${gr.raw?.[i] ?? "?"}°` : gr.kind === "up" ? "" : `${Math.round(gr.values[i] * 100)} %`; return ""; };
+    const graph = (gr) => div().flex().flex_col().gap(2)
       .child(div().flex().items_center().justify_between()
-        .child(div().flex().items_center().gap(3)
-          .child(div().size(6).rounded_full().bg(U.LEVEL[c.level] ?? U.LEVEL.unknown))
-          .child(div().text_size(U.TYPE.title).font_bold().text_color(U.COLOR.bone).child(c.title)))
-        .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(`✕ ${TX.card.close}`)))
-      .children(c.lines.map(([k, v]) => div().flex().gap(4)
-        .child(div().w(64).flex_shrink_0().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(k))
-        .child(div().flex_1().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(v))))
+        .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(gr.label))
+        .child(div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.bone).child(last(gr))))
+      .child(div().h(GH).flex().items_end().gap(0).bg(TILE).rounded(3).px(2).overflow_hidden().children(gr.values.map((v, i) =>
+        div().w(BAR).h(v == null ? 0 : Math.max(1, Math.round((gr.kind === "up" ? 1 : v) * (GH - 3)))).rounded(1).bg(v == null ? TILE : col(gr.kind, v, gr.raw?.[i])))));
+    const empty = c.graphs.every((gr) => gr.values.every((v) => v == null));
+    const tile = (s1) => div().flex_1().flex().flex_col().gap(2).px(5).py(4).rounded(4).bg(TILE)
+      .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).whitespace_nowrap().child(s1.label))
+      .child(div().text_size(U.TYPE.label).font_bold().whitespace_nowrap()
+        .text_color(s1.bad ? U.LEVEL.warning : s1.hot >= 85 ? U.LEVEL.warning : s1.hot >= 70 ? U.LEVEL.high : U.COLOR.bone).child(s1.value))
+      .child(div().w_full().h(3).rounded(1).bg(s1.frac == null ? TILE : INK)
+        .when(s1.frac != null, (el) => el.child(div().h_full().rounded(1).w(`${Math.round(Math.max(0.02, Math.min(1, s1.frac ?? 0)) * 100)}%`).bg(s1.hot != null ? col("temp", 0, s1.hot) : fracCol(s1.frac ?? 0)))));
+    const mo = c.models, onSet = new Set((mo?.loaded ?? []).map(modelName));
+    const chipNames = mo ? [...new Set([...(mo.loaded ?? []).map(modelName), ...(mo.installed ?? []).map(modelName)])] : [];
+    const chip = (name) => { const on = onSet.has(name);
+      return div().flex().items_center().gap(3).px(5).py(1).rounded(8).border_1()
+        .bg(on ? "#ffcf6b" : TILE).border_color(on ? "#ffe6a8" : RULE)
+        .when(on, (el) => el.child(div().size(4).rounded_full().bg(INK)))
+        .child(div().text_size(U.TYPE.small).whitespace_nowrap().when(on, (el) => el.font_bold()).text_color(on ? INK : U.COLOR.textDim).child(name)); };
+    const modelsBox = !mo ? null : div().flex().flex_col().gap(3)
+      .child(div().flex().items_center().justify_between()
+        .child(div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.stoneLight).child(TX.card.modelsHead))
+        .child(div().text_size(U.TYPE.small).text_color(onSet.size ? U.LEVEL.active : U.COLOR.stoneLight)
+          .child(!mo.known ? "?" : mo.installed ? `${TX.card.inMem(onSet.size)} · ${TX.card.installedN(mo.installed.length)}` : TX.card.inMem(onSet.size))))
+      .child(chipNames.length ? div().flex().flex_wrap().gap(3).children(chipNames.map(chip))
+        : div().text_size(U.TYPE.small).text_color(U.COLOR.textDim).child(mo.known ? (mo.installed ? TX.card.noneInstalled : TX.card.noModels) : "?"));
+    // plain rows: for a rich card what the tiles and chips do not say (and whatever was added above: Herdr, morning check)
+    const rows = rich ? [...(c.rows ?? []), ...c.lines.slice(own)] : c.lines;
+    const row = ([k, v]) => div().flex().gap(4)
+      .child(div().w(66).flex_shrink_0().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(k))
+      .child(div().flex_1().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(v));
+    const body = div().flex().flex_col().gap(6).p(PAD)
+      .when(rich, (el) => el.child(div().flex().gap(4).children(c.stats.map(tile))))
+      .when(Boolean(modelsBox), (el) => el.child(modelsBox))
+      .when(rows.length > 0, (el) => el.child(div().flex().flex_col().gap(3).when(rich, (e2) => e2.pt(5).border_t_1().border_color(RULE)).children(rows.map(row))))
       .when(empty && this.probeOn, (el) => el.child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(TX.card.collecting)))
-      .when(!empty, (el) => el.children(c.graphs.map(graph)));
+      .when(!empty, (el) => el.child(div().flex().flex_col().gap(5).pt(5).border_t_1().border_color(RULE).children(c.graphs.map(graph))));
+    const card = div().id(`mcard-${m}`).w(CW).rounded(7).bg(SLATE).border_1().border_color(U.COLOR.stone).shadow_lg().overflow_hidden()
+      .flex().flex_col().cursor_pointer().on_click((_e, cx) => { this.card = null; cx.notify(); })
+      .child(div().flex().items_center().justify_between().px(PAD).py(5).bg(INK).border_b_1().border_color(RULE)
+        .child(div().flex().items_center().gap(5)
+          .child(div().size(8).rounded_full().bg(lc).border_1().border_color("#00000055"))
+          .child(div().text_size(U.TYPE.title + 1).font_bold().text_color(U.COLOR.bone).child(c.title))
+          .child(div().px(5).py(1).rounded(8).bg(`${lc}33`).border_1().border_color(`${lc}88`)
+            .child(div().text_size(U.TYPE.small).font_bold().text_color(lc).whitespace_nowrap().child(stateText))))
+        .child(div().text_size(U.TYPE.label).text_color(U.COLOR.stoneLight).child("✕")))
+      .child(body);
     // above the machine (back row: above its name tablet too); inside the strip left and right, not above its top
-    const estH = 34 + c.lines.length * 13 + c.graphs.length * 30;
+    const chipRows = chipNames.length ? Math.ceil(chipNames.reduce((a, n1) => a + n1.length * 4.7 + 20, 0) / (CW - 2 * PAD - 10)) : mo ? 1 : 0;
+    const estH = 30 + (rich ? 44 : 0) + (mo ? 16 + chipRows * 17 : 0) + rows.length * 14 + (rows.length ? 8 : 0) + c.graphs.length * 34 + 18;
     const left = Math.max(4, Math.min(W - CW - 4, Math.round(x + mw / 2 - CW / 2)));
     const top = Math.max(4, Math.round(f - mh - (back ? 17 * S : 2 * S) - estH));
     return div().absolute().left(left).top(top).child(card);
