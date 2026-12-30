@@ -62,7 +62,7 @@ export function windowPane(x, y, w, h, sky, weather, k = 0, extras = null) {
   }
   const scene = [...runners, ...(extras ? extras(cl) : [])];
   return div().absolute().left(x).top(y).w(w).h(h)
-    .child(image(`mods/stoneage/assets/${name}.png`).absolute().left(0).top(0).w(w).h(h))
+    .child(image(`mods/stoneage/assets/${name}.webp`).absolute().left(0).top(0).w(w).h(h))
     .when(scene.length > 0, (el) => el.child(div().absolute().left(cl.x).top(cl.y).w(cl.w).h(cl.h)
       .rounded(Math.round(h * 0.28)).overflow_hidden().children(scene)))
     .when(scene.length > 0, (el) => el.child(image("mods/stoneage/assets/w-window.png").absolute().left(0).top(0).w(w).h(h)))

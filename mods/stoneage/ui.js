@@ -24,7 +24,7 @@ export const COLOR = {
 };
 
 // Agent status and machine state colours (system information).
-export const STATUS = { working: "#3d8be0", blocked: "#e05252", done: "#58c26b", idle: "#9aa0aa" };
+export const STATUS = { working: "#3d8be0", blocked: "#e05252", done: "#58c26b", idle: "#9aa0aa", unknown: "#d9a441" };
 export const LEVEL = {
   unknown: "#9aa0aa", offline: "#6b6b6b", idle: "#d8c8b0", active: "#ffcf6b", high: "#ff9f43", warning: "#ff5a4f",
   ok: "#8fe08a", running: "#ffcf6b", failed: "#ff5a4f",

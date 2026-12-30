@@ -68,8 +68,9 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 | blocked | Stands with a hand up; red `!` on the monitor and a pulsing red `!` bubble; dot `#e05252`. Smoke signals rise from the grill in puffs of three, faster with three or more waiting. The alarm bird wakes and screams in its cage ("KİİİK!", tag "ALARM!"). After 5 min: the room pulses red, "HELP!!", bouncing, and the bird panics (harder swinging, a red glow). |
 | done | Stands cheering in falling confetti, a green `✓`; dot `#58c26b`. Three finishes within 5 min start an 8-min feast: everyone gathers round the grill and eats. |
 | idle | Walks to the water jar and chats in a full ring around it (rotating parchment bubbles, drinking); dot `#9aa0aa`. After 10 min idle: takes one of the two couch seats (on the cushion) and naps, with small z's beside the head. Typing is only ever drawn at one's own desk. |
+| unknown | Herdr reports four statuses; a pane that runs an agent program and reports none is "unknown" (`unknownAgents()` from `panes()`). Stands at the desk holding a conch "phone" up for signal, an amber pulsing `?` bubble; dot `#d9a441`; the whiteboard gains a `BELİRSİZ n` row. |
 
-- **Characters:** an agent's program picks its character when that one is free (`claude`→Patron, a second one→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl).
+- **Characters:** an agent's program picks its character when that one is free (`claude`→Patron, a second one→Şef, `codex`→Kodcu, `opencode`→Yerli, `antigravity`→Kaya, `gemini`→Çakıl). Each wears a stone-age joke about its job: Patron a red tie, a lanyard with a stone badge and a seashell earpiece (middle manager); Şef a wolf-pelt hoodie and a wooden duck on the belt (rubber-duck debugging); Kodcu conch headphones and a bone-key keyboard on her back; Yerli a rack of firefly jars on her back (self-hosting); Kaya a boulder floating on a string like a balloon (antigravity); Çakıl twin braids, twin shells and a starry shawl (Gemini); the courier a turtle-shell helmet and a cube delivery basket. No text, no logos, no existing characters.
 - **Arriving and leaving:** new agents (on this computer or on an ssh machine; the nameplate then names the machine) walk in through the door and take the lowest free desk; desks never swap. Closed agents carry a box out through the door.
 - **Sub-agents** sit as small interns in front of their parent's desk (up to 3 shown, then `+N`). When they finish they bow in a graduation cap and hop out.
 
@@ -110,7 +111,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
 - Labels and plates are drawn above the light layer, so they stay readable at night.
 
 **Windows:**
-- Every window shows the part of one continuous landscape (`art-src/world.png` → `w-window-<k>.png`) that lies behind its place on the wall: cliffs with caves and standing stones, mammoths, a lake, a smoking volcano, a fern forest, snowy peaks.
+- Every window shows the part of one continuous landscape (`art-src/world.png` → `w-window-<k>.webp`, lossless) that lies behind its place on the wall: cliffs with caves and standing stones, mammoths, a lake, a smoking volcano, a fern forest, snowy peaks.
 - Two small runners chase each other across all the windows on one ground line.
 - The lake creature lifts its head for ~4 s every 150 s. By day, a pterosaur flock glides near the volcano. Both are shown only in the one window nearest to them.
 - At night the windows show darkened versions of the views.
@@ -166,7 +167,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - external: `exec`, `home`.
 - **Views:** `View`, `div`, `image`, `PathBuilder`, `Background` (for linear-gradient light) from `gpui-kit`.
 - **Art:** all original, generated for this office.
-  - The pipeline is in `mods/stoneage/art-src/`: `build.py` for characters, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
+  - The pipeline is in the repo's top-level `art-src/` (the installed mod carries only what it draws, about 13 MB, and its node tests); it builds into the installed mod (`STONEAGE_MOD` or `HERDR_APP_HOME` picks another). `build.py` for characters, `cast_cut.py` to cut their pose sheets (drink, eat, help, cheer, no signal, nap) into loops, `typeside.py` for the seated typing loop, `build_props.py` for props and animals, `build_windows.py` for the windows, `apply_sizes.py` to write `sprites.js`.
   - `pixfix.py` gives every sprite the same pixel grid (2 file px per grid pixel) and a shared 96-colour palette, with hard alpha. The kiln uses `palette-fire.png` (made on first use): the same palette with warm flame yellows in place of its lime.
   - Walk cycles: `walk_guide.py` draws pose guides for an image generator, `walksheet.py` cuts the generated 4 × 2 sheets into loops on one ground line. The side walks of the dino, calf, tortoise and toddler are put together by `quadwalk.py` from three drawn parts (body without legs, hind leg, front leg); it prints the matching walking speeds.
   - `dehalo.sh` removes leftover background around generated frames.
@@ -177,7 +178,7 @@ With no agents, a parchment sign reads "Henüz kimse yok. Bir ajan başlat, gels
   - `typeside.py` makes the seated typing loops from one drawn side-view pose per person (`typing/<who>.png`, not in this repo): the forearms hinge at the elbow on the sprite's own pixel grid and strike the keys in turns, the head nods now and then.
   - `mirror_props.sh` makes the mirrored copies of the desks, stools and rugs (the scene uses the stool's); `stills.sh` the first-frame stills for reduced motion.
   - The raw source art is not included: rebuild it with your own generator, or use the built `assets/`.
-- **Tests and QA** (`art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|daypart|motion|rps|feast|irclog|heat|card|labevents|orcacard|scorecard|morning>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
+- **Tests and QA** (tests in `mods/stoneage/art-src/`, run from the mod folder; QA scripts in the top-level `art-src/`): `node art-src/test-<layout|lanes|nav|crowd|seats|depth|light|daypart|motion|rps|feast|irclog|heat|card|labevents|orcacard|scorecard|morning>.mjs` (`crowd`: 6, 12 and 24 people walking at once), no gpui needed. `qa-layout.sh`, `qa-atmos.sh`, `qa-shot.sh`, `qa-matrix.sh` patch the installed `main.js` for a moment to take screenshots; `qa-guard.sh` restores it on any exit (Ctrl+C included) and recovers after a hard kill. `bench.py` times renders and plans in the live window (it must be visible: macOS does not draw a hidden window).
 
 ## Watch out
 

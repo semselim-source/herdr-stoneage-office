@@ -43,6 +43,10 @@ function modelLines(tx, loaded, installed, known) {
 //   stats:  [{ label, value, frac: 0..1 | null }]   the tiles under the title (load, memory, temperature)
 //   models: { loaded: [names], installed: [names] | null, known }   null installed: the probe has no such list
 //   rows:   [[label, value]]                         what is left for plain rows (last backup)
+//   role:   one line under the name (what this machine is for)
+//   memory: { title, total, used, parts: [{ key: "llm" | "image" | "other", mib }] } | null   who holds the memory (MiB)
+//   models.image: { name, state: "busy" | "ready" | "idle", pending, mem } | undefined   the image model (ComfyUI)
+// TAMGA carries stats and `backups: [{ name, when, frac: 0..1 | null, late }]` (how fresh each node's last backup is).
 export function cardModel(pulse, m, hist, now, tx) {
   const st = readPulse(pulse)[m] ?? { level: "unknown" };
   const name = m.slice(2).toUpperCase();
@@ -59,12 +63,27 @@ export function cardModel(pulse, m, hist, now, tx) {
     for (const x of samples) { const k = 59 - Math.floor((now - x.t) / 30000); if (k >= 0 && k < 60) out[k] = f(x); }
     return out;
   };
+  // who holds the memory: parts never add up to more than `used` (the probe's figures come from different sources)
+  const memParts = (title, used, total, llm, image) => {
+    if (used == null || !total) return null;
+    const a = Math.min(used, Math.max(0, llm ?? 0)), b = Math.min(used - a, Math.max(0, image ?? 0));
+    return { title, total, used, parts: [{ key: "llm", mib: a }, { key: "image", mib: b }, { key: "other", mib: Math.max(0, used - a - b) }] };
+  };
   if (m === "m-tamga") {
     const o = pulse?.tamga ?? {};
+    const fresh = (iso) => { const t = Date.parse(iso ?? ""); if (!Number.isFinite(t)) return { frac: null, late: false };
+      const h = Math.max(0, now - t) / 3600000; return { frac: Math.max(0.04, 1 - h / 30), late: h > 26 }; };
     const nodes = ["tengri", "tulpar"].map((n) => [n.toUpperCase(), `${tx.lastBackup.toLowerCase()} ${ago(pulse?.[n]?.lastBackup)}`]);
     return {
       title: name, level: st.level,
       lines: [[tx.state, o.up === true ? tx.reachable : o.up === false ? tx.unreachable : "?"], ...nodes, ["", tx.window]],
+      role: tx.role?.[m] ?? "", hero: false,
+      stats: [
+        { label: tx.state, value: o.up === true ? tx.reachable : o.up === false ? tx.unreachable : "?", frac: null, bad: o.up === false },
+        { label: tx.backupsShort, value: tx.backupWord?.[o.backup === true ? "running" : o.backups] ?? "?", frac: null, bad: o.backups === "warn" },
+      ],
+      backups: ["tengri", "tulpar"].map((n) => ({ name: n.toUpperCase(), when: ago(pulse?.[n]?.lastBackup), ...fresh(pulse?.[n]?.lastBackup) })),
+      rows: [[tx.windowShort, tx.windowHours]],
       graphs: [{ label: tx.upGraph, kind: "up", values: series((x) => (x.up == null ? null : x.up ? 1 : 0)) }],
     };
   }
@@ -83,10 +102,12 @@ export function cardModel(pulse, m, hist, now, tx) {
         [tx.cpu, cpu == null ? "?" : `${cpu} %`],
         [tx.ollama, st.models == null ? tx.ollamaDown : tx.ollamaUp],
       ],
+      role: tx.role?.[m] ?? "", hero: true,
+      memory: memParts(tx.ram, mem, memTotal, modelMem, 0),
       stats: [
-        { label: tx.cpuShort, value: cpu == null ? "?" : `${cpu} %`, frac: cpu == null ? null : cpu / 100 },
-        { label: tx.ram, value: mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB` : "?", frac: mem != null && memTotal ? mem / memTotal : null },
+        { label: tx.cpuLoad, value: cpu == null ? "?" : `${cpu}`, unit: "%", frac: cpu == null ? null : cpu / 100 },
         { label: tx.ollama, value: st.models == null ? tx.ollamaDown : tx.ollamaUp, frac: null, bad: st.models == null },
+        { label: tx.modelsShort, value: st.models == null ? "?" : `${ns.length} / ${cleanList(o.installed)?.length ?? "?"}`, frac: null },
       ],
       models: { loaded: ns, installed: cleanList(o.installed), known: st.models != null },
       rows: [],
@@ -101,23 +122,33 @@ export function cardModel(pulse, m, hist, now, tx) {
   const vram = mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB (${Math.round((mem / memTotal) * 100)} %)`
     : modelMem != null ? (modelMem > 0 ? `${gb(modelMem)} GB ${tx.modelMem}` : "—") : "?";
   const gt = num(p.gpuTemp), ct = num(p.cpuTemp);
+  const ram = num(p.ram), ramTotal = num(p.ramTotal), img = st.image ?? null;
+  // a GPU with its own memory (TULPAR): who holds the VRAM. Shared memory (TENGRI: no VRAM figure): who holds the RAM.
+  const memory = mem != null && memTotal ? memParts(tx.vram, mem, memTotal, modelMem, img?.mem ?? 0)
+    : memParts(tx.unified, ram, ramTotal, modelMem, 0);
+  const imageLine = img ? [[tx.image, `${img.model || "?"} · ${tx.imgState[img.busy ? "busy" : img.loaded ? "ready" : "idle"]}`]] : [];
+  const third = mem != null && memTotal
+    ? { label: tx.sysRam, value: ram != null && ramTotal ? `${Math.round(ram / 1024)} / ${Math.round(ramTotal / 1024)} GB` : "?", frac: ram != null && ramTotal ? ram / ramTotal : null }
+    : { label: tx.llmMem, value: modelMem != null ? (modelMem > 0 ? `${gb(modelMem)} GB` : "—") : "?", frac: modelMem != null && ramTotal ? modelMem / ramTotal : null };
   const temp = gt == null && ct == null ? "?" : `GPU ${gt ?? "?"}° · CPU ${ct ?? "?"}°`;
   return {
     title: name, level: st.level,
     lines: [
       ...modelLines(tx, names, p.installed, st.models != null),
+      ...imageLine,
       [tx.vram, vram],
       [tx.temp, temp],
       [tx.lastBackup, ago(p.lastBackup)],
     ],
+    role: tx.role?.[m] ?? "", hero: true, memory,
     stats: [
-      { label: tx.gpuShort, value: st.gpu == null ? "?" : `${st.gpu} %`, frac: st.gpu == null ? null : st.gpu / 100 },
-      { label: tx.vram, value: mem != null && memTotal ? `${gb(mem)} / ${gb(memTotal)} GB` : modelMem != null ? (modelMem > 0 ? `${gb(modelMem)} GB` : "—") : "?",
-        frac: mem != null && memTotal ? mem / memTotal : null },
-      { label: tx.temp, value: gt == null && ct == null ? "?" : `${Math.max(gt ?? 0, ct ?? 0)}°`, frac: gt == null && ct == null ? null : Math.max(0, Math.min(1, (Math.max(gt ?? 0, ct ?? 0) - 30) / 60)),
+      { label: tx.gpuLoad, value: st.gpu == null ? "?" : `${st.gpu}`, unit: "%", frac: st.gpu == null ? null : st.gpu / 100 },
+      { label: "GPU · CPU", value: gt == null && ct == null ? "?" : `${gt ?? "?"}° · ${ct ?? "?"}°`, frac: gt == null && ct == null ? null : Math.max(0, Math.min(1, (Math.max(gt ?? 0, ct ?? 0) - 30) / 60)),
         hot: Math.max(gt ?? 0, ct ?? 0) },
+      third,
     ],
-    models: { loaded: names, installed: cleanList(p.installed), known: st.models != null },
+    models: { loaded: names, installed: cleanList(p.installed), known: st.models != null,
+      ...(img ? { image: { name: img.model, state: img.busy ? "busy" : img.loaded ? "ready" : "idle", pending: img.pending, mem: img.mem } } : {}) },
     rows: [[tx.lastBackup, ago(p.lastBackup)]],
     graphs: [
       { label: tx.gpuGraph, kind: "gpu", values: series((x) => (x.gpu == null ? null : Math.min(1, x.gpu / 100))) },

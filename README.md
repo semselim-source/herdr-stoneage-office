@@ -69,7 +69,7 @@ Both are described in [RECIPE.md](RECIPE.md).
 
 ## Build it yourself
 
-[RECIPE.md](RECIPE.md) is the full brief: another agent can rebuild the office from an empty folder with it. The art pipeline (one pixel grid, one palette, three-quarter view, upper-left light) is in `mods/stoneage/art-src/`, together with its [art direction](mods/stoneage/art-src/ART-DIRECTION.md).
+[RECIPE.md](RECIPE.md) is the full brief: another agent can rebuild the office from an empty folder with it. The art pipeline (one pixel grid, one palette, three-quarter view, upper-left light) is in `art-src/`, together with its [art direction](art-src/ART-DIRECTION.md).
 
 ## Credits
 

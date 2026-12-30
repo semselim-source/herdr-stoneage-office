@@ -58,7 +58,7 @@ export function lightLayer(L, ctx) {
   if (gr && LIGHT_CFG.gradeIntensity > 0) els.push(div().absolute().left(0).top(0).w(W).h(H).bg(gr[0]).opacity(gr[1] * LIGHT_CFG.gradeIntensity));
   // night: the views outside stay visible — the moonlit sky and land are drawn again over the room's darkness
   if (L.sky.stars) for (const r of ctx.windows)
-    if (r.k != null) els.push(image(`mods/stoneage/assets/w-window-${r.k}-nv.png`).absolute().left(r.x).top(r.y).w(r.w).h(r.h).opacity(0.85));
+    if (r.k != null) els.push(image(`mods/stoneage/assets/w-window-${r.k}-nv.webp`).absolute().left(r.x).top(r.y).w(r.w).h(r.h).opacity(0.85));
   // torches: a warm pool on the rock around the flame, a patch on the floor below, a bright core on the flame
   ctx.torches.forEach((t, i) => {
     const k = L.torch * LIGHT_CFG.torchIntensity;

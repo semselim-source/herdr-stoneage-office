@@ -11,22 +11,31 @@
 const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const obj = (v) => (v && typeof v === "object" ? v : null);
 
-function gpuNode(o, extraModels = 0) {
+// img: the image-generation record of this machine (the probe's "comfy": up, running, pending, mem MiB, model) or null.
+// A model it holds in GPU memory counts as a loaded model; a running job makes the machine "active".
+const IMG_LOADED_MIB = 512;
+function imageState(img) {
+  if (!img || img.up !== true) return null;
+  const running = num(img.running) ?? 0, pending = num(img.pending) ?? 0, mem = num(img.mem) ?? 0;
+  return { busy: running > 0, loaded: mem >= IMG_LOADED_MIB, pending, mem, model: typeof img.model === "string" ? img.model : "" };
+}
+function gpuNode(o, extraModels = 0, img = null) {
   if (!o) return { level: "unknown" };
   if (o.up === false) return { level: "offline" };
   if (o.up !== true) return { level: "unknown" };
   const gpu = num(o.gpu), mem = num(o.mem), memTotal = num(o.memTotal), models0 = num(o.models);
-  const models = models0 == null ? null : models0 + extraModels;
+  const image = imageState(img);
+  const models = models0 == null ? null : models0 + extraModels + (image?.loaded ? 1 : 0);
   const vram = mem != null && memTotal ? mem / memTotal : null;
   // temperature: the hotter of GPU and CPU (whole °C); null when the probe could not read either
   const gt = num(o.gpuTemp), ct = num(o.cpuTemp);
   const temp = gt == null && ct == null ? null : Math.max(gt ?? 0, ct ?? 0);
-  if (gpu == null && models == null) return { level: "unknown", gpu, models, vram, temp };
+  if (gpu == null && models == null) return { level: "unknown", gpu, models, vram, temp, image };
   let level = "idle";
-  if ((gpu ?? 0) >= 10 || (models ?? 0) > 0) level = "active";
+  if ((gpu ?? 0) >= 10 || (models ?? 0) > 0 || image?.busy) level = "active";
   if ((gpu ?? 0) >= 80 || (vram ?? 0) >= 0.9) level = "high";
   if ((vram ?? 0) >= 0.97) level = "warning";
-  return { level, gpu, models, vram, temp };
+  return { level, gpu, models, vram, temp, image };
 }
 
 // This computer (MERGEN, the control station; main.js LOCAL_PROBE): no GPU reading, so the load is the CPU's.
@@ -82,7 +91,7 @@ export function readPulse(v, now = new Date()) {
   const llama = num(p?.llama) ?? 0;
   return {
     "m-mergen": localNode(obj(p?.mergen)),
-    "m-tulpar": gpuNode(obj(p?.tulpar), llama > 0 ? 1 : 0),
+    "m-tulpar": gpuNode(obj(p?.tulpar), llama > 0 ? 1 : 0, obj(p?.comfy)),
     "m-tengri": gpuNode(obj(p?.tengri)),
     "m-tamga": storage(obj(p?.tamga), now),
     botPRs: num(p?.botPRs),

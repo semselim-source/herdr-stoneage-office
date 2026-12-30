@@ -31,5 +31,24 @@ ok(m.lines[0][1] === TX.card.reachable && m.lines.length === 4, "tamga lines");
 const off = cardModel(null, "m-tengri", {}, now, TX.card);
 ok(off.lines.every(([, v]) => typeof v === "string"), "no probe: still strings");
 ok(cardModel(P({ tengri: { up: true, gpu: 0, mem: -1, memTotal: -1, models: 0, modelNames: [], modelMem: 0 } }), "m-tengri", {}, now, TX.card).lines[1][1] === "—", "no model: no memory figure");
+// image generation (the probe's "comfy") on TULPAR, and who holds the memory
+{ const img = (o) => cardModel(P({ comfy: o }), "m-tulpar", h, now, TX.card);
+  const busy = img({ up: true, running: 1, pending: 2, mem: 3000, model: "flux-x" });
+  ok(busy.models.image?.state === "busy" && busy.models.image.pending === 2 && busy.models.image.name === "flux-x", "image model: busy, queue, name");
+  ok(busy.level !== "idle", "a running image job makes the machine active");
+  ok(busy.lines.some(([k, v]) => k === TX.card.image && v.includes("flux-x")), "image line in the plain lines");
+  const parts = Object.fromEntries(busy.memory.parts.map((q) => [q.key, q.mib]));
+  ok(busy.memory.total === 32768 && parts.llm === 5000 && parts.image === 3000 && parts.other === 192, `memory split: ${JSON.stringify(parts)}`);
+  ok(busy.memory.parts.reduce((a, q) => a + q.mib, 0) === busy.memory.used, "parts add up to the memory in use");
+  const over = cardModel(P({ comfy: { up: true, running: 0, pending: 0, mem: 99999, model: "x" } }), "m-tulpar", h, now, TX.card).memory;
+  ok(over.parts.reduce((a, q) => a + q.mib, 0) === over.used && over.parts.every((q) => q.mib >= 0), "figures that disagree never add up to more than the memory in use");
+  ok(img({ up: true, running: 0, pending: 0, mem: 3000, model: "flux-x" }).models.image.state === "ready", "loaded, not running: ready");
+  ok(img({ up: true, running: 0, pending: 0, mem: 30, model: "flux-x" }).models.image.state === "idle", "nothing in memory: idle");
+  ok(img(null).models.image === undefined && img({ up: false }).models.image === undefined, "no answer from the image service: no image strip");
+  ok(c.models.image === undefined && c.lines[1][1] === "8.0 / 32.0 GB (25 %)", "a probe without the field: the card as before");
+  const tg = cardModel(P({ tengri: { up: true, gpu: 0, mem: -1, memTotal: -1, ram: 50000, ramTotal: 120000, models: 1, modelNames: ["a"], modelMem: 20000 } }), "m-tengri", h, now, TX.card);
+  ok(tg.memory?.title === TX.card.unified && tg.memory.total === 120000 && tg.memory.parts[0].mib === 20000, "shared memory: split of the RAM");
+  ok(t.memory === null, "no memory figures: no memory bar");
+  ok(m.backups.length === 2 && m.backups.every((b) => typeof b.when === "string") && m.stats.length === 2, "tamga: backups and tiles"); }
 console.log(fails ? `${fails} failures` : "card ok");
 process.exit(fails ? 1 : 0);

@@ -5,6 +5,7 @@ export const LANG = "tr";
 const TABLE = {
   tr: {
     unknown: "bilinmiyor",
+    noSignal: "sinyal yok, durumu bilinmiyor",
     offline: "kapalı",
     gpu: (n) => `GPU ${n}%`,
     gpuUnknown: "GPU ?",
@@ -46,6 +47,12 @@ const TABLE = {
       gpuGraph: "GPU %, son 30 dk", tempGraph: "°C, son 30 dk", upGraph: "erişim, son 30 dk", lastBackup: "Son yedek",
       noBackup: "bilinmiyor", ago: (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} dk önce` : `${Math.round(h)} sa önce`),
       reachable: "erişilebilir", unreachable: "erişilemiyor", window: "gece yedeği 03:30–04:00", collecting: "veri toplanıyor…", close: "kapat",
+      role: { "m-mergen": "kontrol istasyonu", "m-tulpar": "GPU düğümü · görsel ve LLM", "m-tengri": "LLM düğümü · ortak bellek", "m-tamga": "yedek deposu" },
+      gpuLoad: "GPU YÜKÜ", cpuLoad: "İŞLEMCİ YÜKÜ", sysRam: "RAM", llmMem: "LLM belleği", unified: "ORTAK BELLEK", modelsShort: "Modeller",
+      image: "Görsel", imgState: { busy: "üretiyor", ready: "bellekte", idle: "uykuda" }, queued: (n) => `+${n} sırada`,
+      part: { llm: "LLM", image: "Görsel", other: "Diğer", free: "Boş" },
+      backupsShort: "Yedekler", backupWord: { ok: "tamam", warn: "sorun var", running: "alınıyor", unknown: "bilinmiyor" }, backupsHead: "SON YEDEKLER",
+      windowShort: "Pencere", windowHours: "her gece 03:30–04:00", axisPast: "30 dk önce", axisNow: "şimdi",
     },
     // a Herdr machine (ssh) in the machine corner
     host: {
@@ -55,6 +62,7 @@ const TABLE = {
   },
   en: {
     unknown: "unknown",
+    noSignal: "no signal, status unknown",
     offline: "offline",
     gpu: (n) => `GPU ${n}%`,
     gpuUnknown: "GPU ?",
@@ -96,6 +104,12 @@ const TABLE = {
       gpuGraph: "GPU %, last 30 min", tempGraph: "°C, last 30 min", upGraph: "reachable, last 30 min", lastBackup: "Last backup",
       noBackup: "unknown", ago: (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : `${Math.round(h)} h ago`),
       reachable: "reachable", unreachable: "unreachable", window: "nightly backup 03:30–04:00", collecting: "collecting…", close: "close",
+      role: { "m-mergen": "control station", "m-tulpar": "GPU node · image and LLM", "m-tengri": "LLM node · shared memory", "m-tamga": "backup store" },
+      gpuLoad: "GPU LOAD", cpuLoad: "CPU LOAD", sysRam: "RAM", llmMem: "LLM memory", unified: "SHARED MEMORY", modelsShort: "Models",
+      image: "Image", imgState: { busy: "generating", ready: "in memory", idle: "asleep" }, queued: (n) => `+${n} queued`,
+      part: { llm: "LLM", image: "Image", other: "Other", free: "Free" },
+      backupsShort: "Backups", backupWord: { ok: "OK", warn: "problem", running: "running", unknown: "unknown" }, backupsHead: "LAST BACKUPS",
+      windowShort: "Window", windowHours: "nightly 03:30–04:00", axisPast: "30 min ago", axisNow: "now",
     },
     host: {
       label: "Herdr", connected: "connected", connecting: "connecting…", unavailable: "not reachable",

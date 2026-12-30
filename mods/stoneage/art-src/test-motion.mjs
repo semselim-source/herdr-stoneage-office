@@ -29,7 +29,8 @@ for (const f of readdirSync(here).filter((f) => f.endsWith(".js") && f !== "moti
 }
 // 3. every animated WebP has its still for reduced motion
 const assets = here + "assets/";
-const webps = readdirSync(assets).filter((f) => f.endsWith(".webp"));
+// (the window views w-window-<k>* are still pictures stored as lossless WebP: they need no still)
+const webps = readdirSync(assets).filter((f) => f.endsWith(".webp") && !/^w-window-\d/.test(f));
 const missing = webps.filter((f) => !existsSync(`${assets}still/${f.replace(/\.webp$/, ".png")}`));
 ok(missing.length === 0, `stills missing for ${missing.slice(0, 5).join(", ")} (run art-src/stills.sh)`);
 console.log(fails ? `${fails} failures` : `motion ok (${webps.length} animated sprites have stills)`);

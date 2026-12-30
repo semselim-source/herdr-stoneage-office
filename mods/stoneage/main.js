@@ -137,7 +137,7 @@ const HANDOVER_TIME = 8000; // ms the boss stands at a worker's desk with the jo
 // Boxes, in sprite px: how far above the floor a desk's box reaches, and an intern's box.
 const DESK_TOP = 96;
 const INTERN_W = 30, INTERN_H = 44;
-const STATUS = { working: "#3d8be0", blocked: "#e05252", done: "#58c26b", idle: "#9aa0aa" };
+const STATUS = { working: "#3d8be0", blocked: "#e05252", done: "#58c26b", idle: "#9aa0aa", unknown: "#d9a441" };
 // The sidebar's space colors (mods/my-spaces), by stored name.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -165,7 +165,8 @@ const rotate = (list, n) => list.map((_, i) => list[(i + n) % list.length]);
 const clock = (d) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 const remote = (address) => address.includes("/");
 // At a desk you sit and type unless there's news: done and blocked stand up.
-const sits = (status) => status !== "done" && status !== "blocked";
+// (unknown: an agent program that reports no status stands by its desk, looking for a signal)
+const sits = (status) => status !== "done" && status !== "blocked" && status !== "unknown";
 const mugOf = (a) => {
   const names = `${a?.program?.key ?? ""} ${a?.app ?? ""}`;
   return Object.entries(A.MUGS).find(([k]) => names.includes(k))?.[1] ?? "t-mug";
@@ -373,6 +374,20 @@ export default class Office extends View {
       this.desk[a.address] = i;
       taken.add(i);
     }
+  }
+
+  // Terminals that run an agent program but report no status (its hooks are not installed, or it has not been
+  // heard from yet): they get a desk like everyone else, as "unknown" — standing by it, looking for a signal.
+  unknownAgents(real) {
+    const have = new Set(real.map((a) => a.pane));
+    const tabs = {};
+    for (const s of spaces()) for (const t of s.tabs ?? []) tabs[t.id] = { s, t };
+    return panes().filter((p) => p.terminal && p.program?.agent && p.status == null && !have.has(p.pane)).map((p) => {
+      const at = tabs[p.tab];
+      return { address: p.terminal, pane: p.pane, space: at?.s.id ?? null, space_name: at?.s.name ?? "", tab: p.tab,
+        tab_index: at?.t.index ?? 0, tab_name: at?.t.name ?? "", status: "unknown", since: null, app: p.app, program: p.program,
+        title: p.title, pane_name: p.name, seq: 0, pinned: false, focused: p.focused };
+    });
   }
 
   // Who each agent is: picked from the cast by their terminal address, moving on to the
@@ -2092,7 +2107,8 @@ export default class Office extends View {
       return div().id("office").size_full().bg("#6e5a4a").on_size_change((size, cx) => { this.size = size; this.sized = true; cx.notify(); });
     }
     const { width: W, height: H } = this.size;
-    const list = agents();
+    const real = agents();
+    const list = [...real, ...this.unknownAgents(real)];
     // the part of the day by the scene time (the time button, or the real time on "clock"): daypart.js
     this.dayPart = DP.partOf(this.sceneMinute());
     // Agents on other machines (ssh machines in Herdr) sit at desks like everyone else; their nameplate names the machine.
@@ -2101,7 +2117,7 @@ export default class Office extends View {
     const visitors = this.orcaFakes();
     let here = [...list, ...visitors];
     const all = terminals();
-    setAgentOrder(list.map((a) => a.address));
+    setAgentOrder(real.map((a) => a.address));
     // The machine corner: the lab probe's machines (PULSE), else the machines added to Herdr over ssh (up to three).
     this.hosts = this.herdrHosts(list, all);
     this.mslots = this.machineSlots(this.hosts);
@@ -2495,6 +2511,7 @@ export default class Office extends View {
       ["#4faa68", `BİTEN     ${count("done")}`],
       ["#e86a6a", `BEKLEYEN  ${count("blocked")}`],
       ["#9a93a8", `MOLADA    ${count("idle") - napping}`],
+      ["#d9a441", `BELİRSİZ  ${count("unknown")}`, count("unknown") > 0],
       ["#8b78d6", `UYUYAN    ${napping}`, napping > 0],
       ["#e08a4f", `STAJYER   ${interns}`, interns > 0],
       ["#e8604f", "ŞÖLEN!!", Boolean(this.party)],
@@ -2645,68 +2662,158 @@ export default class Office extends View {
       if (!mr.ok) c.lines.push(["", mr.error]);
       if (mr.ok) for (const l of mr.lines.slice(0, 4)) c.lines.push(["", l]);
     }
-    // The card: a dark slate with a header band (state dot, name, state badge), stat tiles with a gauge each,
-    // the models as chips (in memory: lit; installed only: dim), plain rows for the rest, and the 30-minute graphs.
+    // The card. One accent colour per machine; a header with a monogram, the name, what the machine is for and its
+    // state (dot + words, never colour alone); then a bento block (the load as the big tile, two small tiles beside
+    // it), the memory split by who holds it, the models (the image model as its own strip, language models as
+    // chips: lit in memory, dim installed), plain rows, and the 30-minute graphs on a shared time axis.
     const rich = Array.isArray(c.stats);
-    const CW = rich ? 244 : 250, BAR = 3, GH = 18, PAD = 7;
-    const INK = "#231a12", SLATE = "#3b342d", TILE = "#2a231c", RULE = "#6a6055";
+    const COLW = rich ? 254 : 234, GH = 20, PAD = 8, GAP = 8;
+    const INK = "#1f1711", SLATE = "#342d27", TILE = "#27201a", RULE = "#5c5349", IMG = "#c58bff";
+    const ACC = { "m-tulpar": "#ff9f43", "m-tengri": "#6fc3ff", "m-mergen": "#9fd67a", "m-tamga": "#5fd0c0" }[m] ?? U.COLOR.torch;
     const lc = U.LEVEL[c.level] ?? U.LEVEL.unknown;
+    const live = c.level === "active" || c.level === "high" || c.level === "warning" || c.level === "running";
+    const small = (t, colr = U.COLOR.stoneLight) => div().text_size(U.TYPE.small).text_color(colr).whitespace_nowrap().child(t);
+    const head = (t) => div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.stoneLight).whitespace_nowrap().child(t);
+    const pulse = (el, on, period = 900) => (on ? M.loop(el, "opacity", { from: 0.35, to: 1, period }) : el);
     const col = (kind, v, raw) => kind === "up" ? (v ? U.LEVEL.ok : U.LEVEL.warning)
-      : kind === "temp" ? (raw >= 85 ? U.LEVEL.warning : raw >= 70 ? U.LEVEL.high : U.LEVEL.idle) : (v >= 0.8 ? U.LEVEL.high : v >= 0.1 ? U.LEVEL.active : U.LEVEL.idle);
-    const fracCol = (v) => (v >= 0.9 ? U.LEVEL.warning : v >= 0.75 ? U.LEVEL.high : v >= 0.1 ? U.LEVEL.active : U.LEVEL.idle);
+      : kind === "temp" ? (raw >= 85 ? U.LEVEL.warning : raw >= 70 ? U.LEVEL.high : "#8f867a") : (v >= 0.8 ? U.LEVEL.high : v >= 0.1 ? ACC : "#8f867a");
+    const fracCol = (v) => (v >= 0.9 ? U.LEVEL.warning : v >= 0.75 ? U.LEVEL.high : ACC);
     const stateText = TX.level[c.level] ?? TX.backup[c.level] ?? (c.level === "offline" ? TX.offline : TX.unknown);
-    const last = (gr) => { for (let i = gr.values.length - 1; i >= 0; i--) if (gr.values[i] != null) return gr.kind === "temp" ? `${gr.raw?.[i] ?? "?"}°` : gr.kind === "up" ? "" : `${Math.round(gr.values[i] * 100)} %`; return ""; };
-    const graph = (gr) => div().flex().flex_col().gap(2)
-      .child(div().flex().items_center().justify_between()
-        .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(gr.label))
-        .child(div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.bone).child(last(gr))))
-      .child(div().h(GH).flex().items_end().gap(0).bg(TILE).rounded(3).px(2).overflow_hidden().children(gr.values.map((v, i) =>
-        div().w(BAR).h(v == null ? 0 : Math.max(1, Math.round((gr.kind === "up" ? 1 : v) * (GH - 3)))).rounded(1).bg(v == null ? TILE : col(gr.kind, v, gr.raw?.[i])))));
-    const empty = c.graphs.every((gr) => gr.values.every((v) => v == null));
-    const tile = (s1) => div().flex_1().flex().flex_col().gap(2).px(5).py(4).rounded(4).bg(TILE)
-      .child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).whitespace_nowrap().child(s1.label))
-      .child(div().text_size(U.TYPE.label).font_bold().whitespace_nowrap()
-        .text_color(s1.bad ? U.LEVEL.warning : s1.hot >= 85 ? U.LEVEL.warning : s1.hot >= 70 ? U.LEVEL.high : U.COLOR.bone).child(s1.value))
+    const gb = (mib) => (mib >= 10240 ? `${Math.round(mib / 1024)}` : (mib / 1024).toFixed(1));
+    // ── bento: the big tile (load) with a segmented gauge, two small tiles beside it ──
+    const SEG = 18;
+    const heroTile = (s1) => div().flex_1().flex().flex_col().justify_between().gap(4).px(7).py(6).rounded(6).bg(TILE).border_1().border_color(`${ACC}44`)
+      .child(head(s1.label))
+      .child(div().flex().items_end().gap(2)
+        .child(div().text_size(24).font_bold().text_color(s1.frac == null ? U.COLOR.stoneLight : s1.frac >= 0.8 ? U.LEVEL.high : U.COLOR.textLight).child(s1.value))
+        .when(Boolean(s1.unit), (el) => el.child(div().pb(4).text_size(U.TYPE.label).font_bold().text_color(U.COLOR.stoneLight).child(s1.unit))))
+      .child(div().flex().gap(1).children(Array.from({ length: SEG }, (_x, k) =>
+        div().flex_1().h(6).rounded(1).bg(s1.frac != null && k < Math.round(s1.frac * SEG) ? fracCol(s1.frac) : k === 0 && s1.frac != null && s1.frac > 0 ? fracCol(s1.frac) : INK))));
+    // a small tile: the label and its value on one line, a thin gauge under them
+    const miniTile = (s1) => div().flex_1().flex().flex_col().justify_center().gap(3).px(6).py(4).rounded(6).bg(TILE)
+      .child(div().flex().items_center().justify_between().gap(4)
+        .child(small(s1.label))
+        .child(div().text_size(U.TYPE.body).font_bold().whitespace_nowrap()
+          .text_color(s1.bad ? U.LEVEL.warning : s1.hot >= 85 ? U.LEVEL.warning : s1.hot >= 70 ? U.LEVEL.high : U.COLOR.bone).child(s1.value)))
       .child(div().w_full().h(3).rounded(1).bg(s1.frac == null ? TILE : INK)
-        .when(s1.frac != null, (el) => el.child(div().h_full().rounded(1).w(`${Math.round(Math.max(0.02, Math.min(1, s1.frac ?? 0)) * 100)}%`).bg(s1.hot != null ? col("temp", 0, s1.hot) : fracCol(s1.frac ?? 0)))));
+        .when(s1.frac != null, (e2) => e2.child(div().h_full().rounded(1).w(`${Math.round(Math.max(0.03, Math.min(1, s1.frac ?? 0)) * 100)}%`).bg(s1.hot != null ? col("temp", 0, s1.hot) : fracCol(s1.frac ?? 0)))));
+    const bento = !rich ? null : c.hero
+      ? div().flex().gap(4).child(heroTile(c.stats[0])).child(div().w(118).flex().flex_col().gap(4).children(c.stats.slice(1, 3).map(miniTile)))
+      : div().flex().gap(4).children(c.stats.map(miniTile));
+    // ── memory: one bar split by who holds it (language models, the image model, everything else), then free ──
+    const me = c.memory, PARTC = { llm: ACC, image: IMG, other: "#8f867a" };
+    const parts = me ? me.parts.filter((q) => q.mib >= 100) : []; // under 0.1 GB: not worth a slice
+    const memBox = !me ? null : div().flex().flex_col().gap(4).px(7).py(6).rounded(6).bg(TILE)
+      .child(div().flex().items_center().justify_between()
+        .child(head(me.title.toUpperCase()))
+        .child(div().flex().items_end().gap(3)
+          .child(div().text_size(U.TYPE.label).font_bold().text_color(U.COLOR.bone).whitespace_nowrap().child(`${gb(me.used)} / ${gb(me.total)} GB`))
+          .child(small(`${Math.round((me.used / me.total) * 100)} %`, me.used / me.total >= 0.9 ? U.LEVEL.warning : U.COLOR.textDim))))
+      .child(div().h(8).w_full().flex().rounded(4).bg(INK).overflow_hidden().children(parts.map((q) =>
+        div().h_full().w(`${Math.max(1.5, (q.mib / me.total) * 100).toFixed(1)}%`).bg(PARTC[q.key]).border_r_1().border_color(INK))))
+      .child(div().flex().flex_wrap().gap(7).children([...parts.map((q) => [PARTC[q.key], TX.card.part[q.key], q.mib]), [INK, TX.card.part.free, Math.max(0, me.total - me.used)]].map(([pc, pl, pm]) =>
+        div().flex().items_center().gap(3)
+          .child(div().size(6).rounded(2).bg(pc).border_1().border_color(RULE))
+          .child(small(`${pl} ${gb(pm)}`, U.COLOR.textDim)))));
+    // ── models ──
     const mo = c.models, onSet = new Set((mo?.loaded ?? []).map(modelName));
     const chipNames = mo ? [...new Set([...(mo.loaded ?? []).map(modelName), ...(mo.installed ?? []).map(modelName)])] : [];
     const chip = (name) => { const on = onSet.has(name);
       return div().flex().items_center().gap(3).px(5).py(1).rounded(8).border_1()
-        .bg(on ? "#ffcf6b" : TILE).border_color(on ? "#ffe6a8" : RULE)
-        .when(on, (el) => el.child(div().size(4).rounded_full().bg(INK)))
+        .bg(on ? ACC : TILE).border_color(on ? U.COLOR.textLight : RULE)
+        .when(on, (el) => el.child(pulse(div().size(4).rounded_full().bg(INK), true, 1100)))
         .child(div().text_size(U.TYPE.small).whitespace_nowrap().when(on, (el) => el.font_bold()).text_color(on ? INK : U.COLOR.textDim).child(name)); };
-    const modelsBox = !mo ? null : div().flex().flex_col().gap(3)
+    const im = mo?.image, imOn = im && im.state !== "idle";
+    const imageStrip = !im ? null : div().flex().items_center().justify_between().gap(4).px(6).py(3).rounded(6).border_1()
+      .bg(im.state === "busy" ? `${IMG}40` : `${IMG}1c`).border_color(imOn ? IMG : `${IMG}66`)
+      .child(div().flex().items_center().gap(4)
+        .child(pulse(div().size(6).rounded(1).bg(imOn ? IMG : `${IMG}66`), im.state === "busy", 500))
+        .child(div().flex().flex_col()
+          .child(small(TX.card.image.toUpperCase(), IMG))
+          .child(div().text_size(U.TYPE.body).font_bold().whitespace_nowrap().text_color(imOn ? U.COLOR.textLight : U.COLOR.textDim).child(im.name || "?"))))
+      .child(div().flex().flex_col().items_end()
+        .child(div().px(5).py(1).rounded(8).bg(im.state === "busy" ? IMG : "#00000000")
+          .child(div().text_size(U.TYPE.small).font_bold().whitespace_nowrap().text_color(im.state === "busy" ? INK : imOn ? IMG : U.COLOR.textDim)
+            .child(`${TX.card.imgState[im.state]}${im.pending > 0 ? ` ${TX.card.queued(im.pending)}` : ""}`)))
+        .when(im.state !== "idle", (el) => el.child(small(`${gb(im.mem)} GB`, U.COLOR.textDim))));
+    const nOn = onSet.size + (imOn ? 1 : 0);
+    const modelsBox = !mo ? null : div().flex().flex_col().gap(4)
       .child(div().flex().items_center().justify_between()
-        .child(div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.stoneLight).child(TX.card.modelsHead))
-        .child(div().text_size(U.TYPE.small).text_color(onSet.size ? U.LEVEL.active : U.COLOR.stoneLight)
-          .child(!mo.known ? "?" : mo.installed ? `${TX.card.inMem(onSet.size)} · ${TX.card.installedN(mo.installed.length)}` : TX.card.inMem(onSet.size))))
+        .child(head(TX.card.modelsHead))
+        .child(small(!mo.known ? "?" : mo.installed ? `${TX.card.inMem(nOn)} · ${TX.card.installedN(mo.installed.length)}` : TX.card.inMem(nOn), nOn ? ACC : U.COLOR.stoneLight)))
+      .when(Boolean(imageStrip), (el) => el.child(imageStrip))
       .child(chipNames.length ? div().flex().flex_wrap().gap(3).children(chipNames.map(chip))
-        : div().text_size(U.TYPE.small).text_color(U.COLOR.textDim).child(mo.known ? (mo.installed ? TX.card.noneInstalled : TX.card.noModels) : "?"));
-    // plain rows: for a rich card what the tiles and chips do not say (and whatever was added above: Herdr, morning check)
+        : small(mo.known ? (mo.installed ? TX.card.noneInstalled : TX.card.noModels) : "?", U.COLOR.textDim));
+    // ── TAMGA: how fresh each node's last backup is (full bar: just taken; empty: 30 hours old) ──
+    const bk = c.backups;
+    const backupsBox = !bk ? null : div().flex().flex_col().gap(4).px(7).py(6).rounded(6).bg(TILE)
+      .child(head(TX.card.backupsHead))
+      .children(bk.map((b) => div().flex().flex_col().gap(2)
+        .child(div().flex().items_center().justify_between()
+          .child(div().text_size(U.TYPE.body).font_bold().text_color(U.COLOR.bone).child(b.name))
+          .child(small(b.when, b.late || b.frac == null ? U.LEVEL.warning : U.COLOR.textDim)))
+        .child(div().h(4).w_full().rounded(2).bg(INK)
+          .when(b.frac != null, (el) => el.child(div().h_full().rounded(2).w(`${Math.round(Math.min(1, b.frac) * 100)}%`).bg(b.late ? U.LEVEL.warning : ACC))))));
+    // plain rows: what the tiles and chips do not say (and whatever was added above: Herdr, the morning check)
     const rows = rich ? [...(c.rows ?? []), ...c.lines.slice(own)] : c.lines;
     const row = ([k, v]) => div().flex().gap(4)
       .child(div().w(66).flex_shrink_0().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(k))
       .child(div().flex_1().text_size(U.TYPE.body).text_color(U.COLOR.bone).child(v));
-    const body = div().flex().flex_col().gap(6).p(PAD)
-      .when(rich, (el) => el.child(div().flex().gap(4).children(c.stats.map(tile))))
-      .when(Boolean(modelsBox), (el) => el.child(modelsBox))
-      .when(rows.length > 0, (el) => el.child(div().flex().flex_col().gap(3).when(rich, (e2) => e2.pt(5).border_t_1().border_color(RULE)).children(rows.map(row))))
-      .when(empty && this.probeOn, (el) => el.child(div().text_size(U.TYPE.small).text_color(U.COLOR.stoneLight).child(TX.card.collecting)))
-      .when(!empty, (el) => el.child(div().flex().flex_col().gap(5).pt(5).border_t_1().border_color(RULE).children(c.graphs.map(graph))));
-    const card = div().id(`mcard-${m}`).w(CW).rounded(7).bg(SLATE).border_1().border_color(U.COLOR.stone).shadow_lg().overflow_hidden()
+    // ── graphs: 60 bars of 30 s; the newest bar is lit; one time axis under the last graph ──
+    const BAR = Math.floor((COLW - 6) / 60);
+    const last = (gr) => { for (let k = gr.values.length - 1; k >= 0; k--) if (gr.values[k] != null) return gr.kind === "temp" ? `${gr.raw?.[k] ?? "?"}°` : gr.kind === "up" ? "" : `${Math.round(gr.values[k] * 100)} %`; return ""; };
+    const peak = (gr) => { const v = gr.kind === "temp" ? (gr.raw ?? []).filter((q) => q != null) : gr.kind === "gpu" ? gr.values.filter((q) => q != null).map((q) => Math.round(q * 100)) : [];
+      return v.length ? `▲ ${Math.max(...v)}${gr.kind === "temp" ? "°" : " %"}` : ""; };
+    const graph = (gr) => div().flex().flex_col().gap(2)
+      .child(div().flex().items_center().justify_between()
+        .child(small(gr.label))
+        .child(div().flex().items_center().gap(5).child(small(peak(gr), U.COLOR.textDim))
+          .child(div().text_size(U.TYPE.small).font_bold().text_color(U.COLOR.bone).child(last(gr)))))
+      .child(div().h(GH).flex().items_end().gap(0).bg(TILE).rounded(4).px(3).overflow_hidden().children(gr.values.map((v, k) =>
+        div().w(BAR).h(v == null ? 0 : Math.max(2, Math.round((gr.kind === "up" ? 0.55 : v) * (GH - 4)))).rounded(1)
+          .bg(v == null ? TILE : col(gr.kind, v, gr.raw?.[k])).opacity(v == null ? 0 : k === 59 ? 1 : 0.45 + 0.4 * (k / 59)))));
+    const empty = c.graphs.every((gr) => gr.values.every((v) => v == null));
+    const graphsBox = div().flex().flex_col().gap(5).children(c.graphs.map(graph))
+      .when(rich, (el) => el.child(div().flex().justify_between().child(small(TX.card.axisPast, U.COLOR.stoneDark)).child(small(TX.card.axisNow, U.COLOR.stoneDark))));
+    // The sections in reading order, each with its estimated height (gpui gives no measured size here). They fill
+    // one column when the strip is tall enough; in a short strip they flow into two or three columns side by side,
+    // so nothing is cut off. `rule`: a thin line above it when it is not the first in its column.
+    const chipRows = chipNames.length ? Math.ceil(chipNames.reduce((a, n1) => a + n1.length * 4.7 + 20, 0) / (COLW - 10)) : mo ? 1 : 0;
+    const secs = [
+      bento && { el: bento, h: c.hero ? 74 : 32 },
+      memBox && { el: memBox, h: 60 },
+      backupsBox && { el: backupsBox, h: 28 + (bk?.length ?? 0) * 26 },
+      modelsBox && { el: modelsBox, h: 14 + (im ? 40 : 0) + chipRows * 20 },
+      rows.length > 0 && { el: div().flex().flex_col().gap(3).children(rows.map(row)), h: rows.length * 17, rule: rich },
+      empty ? this.probeOn && { el: small(TX.card.collecting), h: 13 } : { el: graphsBox, h: c.graphs.length * 40 + (rich ? 14 : 0), rule: true },
+    ].filter(Boolean);
+    const HEAD = 48, avail = Math.max(120, (this.size?.height ?? 600) - 8 - HEAD - 2 * PAD);
+    const cols = [[]], colH = [0];
+    for (const q of secs) {
+      const k = cols.length - 1, add = q.h + (cols[k].length ? 6 + (q.rule ? 7 : 0) : 0);
+      if (cols[k].length && colH[k] + add > avail && cols.length < 3) { cols.push([q]); colH.push(q.h); } else { cols[k].push(q); colH[k] += add; }
+    }
+    const CW = cols.length * COLW + (cols.length - 1) * GAP + 2 * PAD;
+    const body = div().flex().gap(GAP).p(PAD).children(cols.map((cl) => div().w(COLW).flex().flex_col().gap(6).children(cl.map((q, k) =>
+      k > 0 && q.rule ? div().pt(6).border_t_1().border_color(RULE).child(q.el) : q.el))));
+    const card = div().id(`mcard-${m}`).w(CW).rounded(9).bg(SLATE).border_1().border_color(`${ACC}99`).shadow_lg().overflow_hidden()
       .flex().flex_col().cursor_pointer().on_click((_e, cx) => { this.card = null; cx.notify(); })
-      .child(div().flex().items_center().justify_between().px(PAD).py(5).bg(INK).border_b_1().border_color(RULE)
-        .child(div().flex().items_center().gap(5)
-          .child(div().size(8).rounded_full().bg(lc).border_1().border_color("#00000055"))
-          .child(div().text_size(U.TYPE.title + 1).font_bold().text_color(U.COLOR.bone).child(c.title))
-          .child(div().px(5).py(1).rounded(8).bg(`${lc}33`).border_1().border_color(`${lc}88`)
-            .child(div().text_size(U.TYPE.small).font_bold().text_color(lc).whitespace_nowrap().child(stateText))))
-        .child(div().text_size(U.TYPE.label).text_color(U.COLOR.stoneLight).child("✕")))
+      .child(div().h(3).w_full().bg(ACC))
+      .child(div().flex().items_center().justify_between().gap(6).px(PAD).py(6).bg(INK).border_b_1().border_color(RULE)
+        .child(div().flex().items_center().gap(6)
+          .child(div().size(24).rounded(6).flex().items_center().justify_center().bg(`${ACC}26`).border_1().border_color(`${ACC}aa`)
+            .child(div().text_size(13).font_bold().text_color(ACC).child(c.title.slice(0, 1))))
+          .child(div().flex().flex_col()
+            .child(div().text_size(U.TYPE.title + 1).font_bold().text_color(U.COLOR.textLight).child(c.title))
+            .when(Boolean(c.role), (el) => el.child(small(c.role, U.COLOR.textDim)))))
+        .child(div().flex().items_center().gap(6)
+          .child(div().flex().items_center().gap(4).px(6).py(2).rounded(9).bg(`${lc}2b`).border_1().border_color(`${lc}88`)
+            .child(pulse(div().size(6).rounded_full().bg(lc), live))
+            .child(div().text_size(U.TYPE.small).font_bold().text_color(lc).whitespace_nowrap().child(stateText)))
+          .child(div().text_size(U.TYPE.label).text_color(U.COLOR.stoneLight).child("✕"))))
       .child(body);
     // above the machine (back row: above its name tablet too); inside the strip left and right, not above its top
-    const chipRows = chipNames.length ? Math.ceil(chipNames.reduce((a, n1) => a + n1.length * 4.7 + 20, 0) / (CW - 2 * PAD - 10)) : mo ? 1 : 0;
-    const estH = 30 + (rich ? 44 : 0) + (mo ? 16 + chipRows * 17 : 0) + rows.length * 14 + (rows.length ? 8 : 0) + c.graphs.length * 34 + 18;
+    const estH = HEAD + 2 * PAD + Math.max(...colH);
     const left = Math.max(4, Math.min(W - CW - 4, Math.round(x + mw / 2 - CW / 2)));
     const top = Math.max(4, Math.round(f - mh - (back ? 17 * S : 2 * S) - estH));
     return div().absolute().left(left).top(top).child(card);
@@ -3502,6 +3609,7 @@ export default class Office extends View {
       : beingWoken ? "help" : napping ? "nap"
       : rpsWinner ? "cheer"
       : st === "done" ? "cheer" : st === "blocked" ? "help"
+      : st === "unknown" ? (A.ANIM[`p-${who}-unknown`] ? "unknown" : "stand")
       : !atDesk ? `drink${side}`
       : sits(st) ? (A.ANIM[`p-${who}-typeside`] ? "typeside-l" : "type") : "help";
     const front = ["cheer", "help", "read"].includes(pf?.anim); // (drawn facing us: no left and right)
@@ -3535,9 +3643,10 @@ export default class Office extends View {
     else if (alarmed) bubble = this.bubble(top, "#e05252").child("HELP!!").map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 400 }));
     else if (st === "blocked") bubble = this.bubble(top, "#e05252").child("!").map((e) => M.loop(e, "opacity", { from: 0.5, to: 1, period: 700 }));
     else if (st === "done") bubble = this.bubble(top - 4 * S, "#2f9a50").child("✓");
+    else if (st === "unknown") bubble = this.bubble(top, "#b9862a").child("?").map((e) => M.loop(e, "opacity", { from: 0.45, to: 1, period: 1100 }));
 
     return this.walkerBox(`person-${a.address}`, at)
-      .cursor_pointer().on_click((_e, cx) => (a.status === "blocked" && a.pane ? run("pane.focus", { pane: a.pane }) : this.poke(`p:${a.address}`, who, cx)))
+      .cursor_pointer().on_click((_e, cx) => ((a.status === "blocked" || a.status === "unknown") && a.pane ? run("pane.focus", { pane: a.pane }) : this.poke(`p:${a.address}`, who, cx)))
       .on_hover((h, cx) => {
         if (h) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -3548,7 +3657,8 @@ export default class Office extends View {
 
   // What they're working on, in a thought cloud over their head.
   thought(a, at, g) {
-    const text = (a.title || a.tab_name || a.program?.name || "thinking…").replace(/\s+/g, " ").trim();
+    const what = (a.title || a.tab_name || a.program?.name || "thinking…").replace(/\s+/g, " ").trim();
+    const text = a.status === "unknown" ? `${TX.noSignal} · ${a.program?.name ?? what}` : what;
     const x = at.x;
     const y = at.y - A.HEAD * g.S - (at.lift ?? 0);
     return div().absolute().left(Math.max(4, x - 20)).top(Math.max(2, y - 46))
@@ -3638,7 +3748,7 @@ export default class Office extends View {
     const out = [];
     for (const i of g.deskIdx) {
       const a = byDesk[i];
-      if (!a || this.at[a.address]?.spot !== "desk" || a.status === "idle") continue;
+      if (!a || this.at[a.address]?.spot !== "desk" || a.status === "idle" || a.status === "unknown") continue;
       const pos = g.deskPos(i), dr = g.deskRect(i);
       const color = { working: "#8fc0ff", blocked: "#ff8a8a", done: "#8af0a8" }[a.status] ?? "#8fc0ff";
       const [sx, sy, half] = D2.screens[deskName(i)];
